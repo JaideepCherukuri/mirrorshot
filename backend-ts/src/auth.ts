@@ -149,29 +149,15 @@ export async function saveProject(
 
     if (projectDoc.exists && projectDoc.data()?.userId === userId) {
       await projectRef.update({ title, stack, updatedAt: now });
-
-      // Upsert snapshot (one per project, replace old one)
-      const existingSnaps = await snapshotsCollection
-        .where("projectId", "==", projectId)
-        .limit(1)
-        .get();
-
-      if (!existingSnaps.empty) {
-        await existingSnaps.docs[0].ref.update({
-          state,
-          updatedAt: now,
-          expiresAt,
-        });
-      } else {
-        await snapshotsCollection.add({
-          projectId,
-          userId,
-          state,
-          createdAt: now,
-          updatedAt: now,
-          expiresAt,
-        });
-      }
+      const existingCreatedAt = projectDoc.data()?.createdAt || now;
+      await snapshotsCollection.doc(projectId).set({
+        projectId,
+        userId,
+        state,
+        createdAt: existingCreatedAt,
+        updatedAt: now,
+        expiresAt,
+      });
 
       return projectId;
     }
@@ -186,7 +172,7 @@ export async function saveProject(
     updatedAt: now,
   });
 
-  await snapshotsCollection.add({
+  await snapshotsCollection.doc(newProject.id).set({
     projectId: newProject.id,
     userId,
     state,
@@ -204,13 +190,18 @@ export async function listProjects(userId: string): Promise<ProjectInfo[]> {
     .limit(20)
     .get();
 
-  return snapshot.docs.map((doc) => ({
-    id: doc.id,
-    title: doc.data().title || "Untitled",
-    stack: doc.data().stack || "react_tailwind",
-    createdAt: doc.data().createdAt,
-    updatedAt: doc.data().updatedAt,
-  }));
+  return snapshot.docs
+    .map((doc) => ({
+      id: doc.id,
+      title: doc.data().title || "Untitled",
+      stack: doc.data().stack || "react_tailwind",
+      createdAt: doc.data().createdAt,
+      updatedAt: doc.data().updatedAt,
+    }))
+    .sort(
+      (left, right) =>
+        new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime(),
+    );
 }
 
 export async function loadProject(
@@ -222,13 +213,28 @@ export async function loadProject(
     return null;
   }
 
-  // Get latest snapshot
-  const snapshots = await snapshotsCollection
-    .where("projectId", "==", projectId)
-    .limit(1)
-    .get();
+  let state: unknown | null = null;
+  const canonicalSnapshot = await snapshotsCollection.doc(projectId).get();
+  if (canonicalSnapshot.exists) {
+    state = canonicalSnapshot.data()?.state ?? null;
+  } else {
+    const snapshots = await snapshotsCollection
+      .where("projectId", "==", projectId)
+      .get();
+    if (!snapshots.empty) {
+      const latest = snapshots.docs.sort((left, right) => {
+        const leftUpdatedAt = left.data().updatedAt || left.data().createdAt || "";
+        const rightUpdatedAt =
+          right.data().updatedAt || right.data().createdAt || "";
+        return (
+          new Date(rightUpdatedAt).getTime() - new Date(leftUpdatedAt).getTime()
+        );
+      })[0];
+      state = latest.data().state ?? null;
+    }
+  }
 
-  if (snapshots.empty) return null;
+  if (state === null) return null;
 
   const data = projectDoc.data()!;
   return {
@@ -239,7 +245,7 @@ export async function loadProject(
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
     },
-    state: snapshots.docs[0].data().state,
+    state,
   };
 }
 
@@ -253,12 +259,16 @@ export async function deleteProject(
   }
 
   // Delete snapshots
+  const batch = db.batch();
+  const canonicalSnapshotRef = snapshotsCollection.doc(projectId);
+  batch.delete(canonicalSnapshotRef);
   const snapshots = await snapshotsCollection
     .where("projectId", "==", projectId)
     .get();
-  const batch = db.batch();
   for (const snap of snapshots.docs) {
-    batch.delete(snap.ref);
+    if (snap.id !== projectId) {
+      batch.delete(snap.ref);
+    }
   }
   batch.delete(projectsCollection.doc(projectId));
   await batch.commit();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCode } from "./generateCode";
 import { AppState, AppTheme, EditorTheme, Settings } from "./types";
 import { IS_RUNNING_ON_CLOUD } from "./config";
@@ -66,6 +66,29 @@ interface PersistedProjectState {
   };
   pendingTaskSession?: PendingTaskSession | null;
   savedAt?: number;
+}
+
+function normalizePersistedCommits(
+  commits: Record<string, Commit> | undefined
+): Record<string, Commit> {
+  return Object.fromEntries(
+    Object.entries(commits || {}).map(([hash, commit]) => [
+      hash,
+      {
+        ...commit,
+        dateCreated: new Date(commit.dateCreated),
+        selectedVariantIndex: Math.max(
+          0,
+          Math.min(commit.selectedVariantIndex ?? 0, (commit.variants?.length || 1) - 1)
+        ),
+        variants: (commit.variants || []).map((variant) => ({
+          ...variant,
+          history: variant.history || [],
+          agentEvents: variant.agentEvents || [],
+        })),
+      },
+    ])
+  );
 }
 
 function buildProjectTitle(commits: Record<string, Commit>, latestCommitHash: string | null) {
@@ -230,6 +253,72 @@ function App() {
       reconnectTimeoutRef.current = null;
     }
   };
+
+  const applyPersistedProjectState = useCallback(
+    (
+      projectId: string,
+      persisted: PersistedProjectState
+    ): PendingTaskSession | null => {
+      const persistedProjectStore = persisted.projectStore || {};
+      const persistedAppStore = persisted.appStore || {};
+      const normalizedCommits = normalizePersistedCommits(
+        persistedProjectStore.commits
+      );
+      const nextHead =
+        persistedProjectStore.head ??
+        persistedProjectStore.latestCommitHash ??
+        Object.values(normalizedCommits)
+          .sort(
+            (left, right) =>
+              new Date(right.dateCreated).getTime() -
+              new Date(left.dateCreated).getTime()
+          )[0]?.hash ??
+        null;
+      const hasCommits = Object.keys(normalizedCommits).length > 0;
+      const pendingTaskSession = persisted.pendingTaskSession
+        ? {
+            ...persisted.pendingTaskSession,
+            projectId,
+          }
+        : null;
+
+      useProjectStore.setState({
+        inputMode: persistedProjectStore.inputMode || "image",
+        referenceImages: persistedProjectStore.referenceImages || [],
+        initialPrompt: persistedProjectStore.initialPrompt || "",
+        assetsById: persistedProjectStore.assetsById || {},
+        commits: normalizedCommits,
+        head: nextHead,
+        latestCommitHash:
+          persistedProjectStore.latestCommitHash ?? nextHead,
+        executionConsoles: persistedProjectStore.executionConsoles || {},
+      });
+
+      useAppStore.setState({
+        appState: pendingTaskSession
+          ? AppState.CODING
+          : hasCommits
+            ? persistedAppStore.appState || AppState.CODE_READY
+            : AppState.INITIAL,
+        updateInstruction: persistedAppStore.updateInstruction || "",
+        updateImages: persistedAppStore.updateImages || [],
+        inSelectAndEditMode: false,
+        selectedElement: null,
+      });
+
+      useActivityStore.getState().clearEvents();
+      setCurrentProjectId(projectId);
+
+      if (pendingTaskSession) {
+        savePendingTaskSession(pendingTaskSession);
+      } else {
+        clearPendingTaskSession();
+      }
+
+      return pendingTaskSession;
+    },
+    [setCurrentProjectId]
+  );
 
   const preserveCompletedCommit = (commitHash: string) => {
     const latestCommit = useProjectStore.getState().commits[commitHash];
@@ -820,6 +909,46 @@ function App() {
     );
   }
 
+  const openSavedProject = useCallback(async (projectId: string) => {
+    const loaded = await loadProjectState(projectId);
+    if (!loaded) {
+      toast.error("Could not open that saved session.");
+      return false;
+    }
+
+    if (
+      wsRef.current &&
+      wsRef.current.readyState !== WebSocket.CLOSED
+    ) {
+      try {
+        wsRef.current.close(USER_CLOSE_WEB_SOCKET_CODE);
+      } catch {}
+    }
+    wsRef.current = null;
+    clearActiveTask();
+
+    const pendingTaskSession = applyPersistedProjectState(
+      projectId,
+      loaded.state as PersistedProjectState
+    );
+
+    hasHydratedRemoteProjectRef.current = true;
+    setIsHistoryOpen(false);
+    setIsSettingsOpen(false);
+    setMobilePane("preview");
+
+    if (pendingTaskSession) {
+      const pendingCommit =
+        useProjectStore.getState().commits[pendingTaskSession.commitHash];
+      if (pendingCommit) {
+        connectGenerationTask(pendingCommit, "resume", pendingTaskSession.taskId);
+      }
+    }
+
+    toast.success("Opened saved session");
+    return true;
+  }, [applyPersistedProjectState]);
+
   function doGenerateCode(params: GenerationRequest) {
     resetExecutionConsoles();
     useActivityStore.getState().clearEvents();
@@ -891,44 +1020,20 @@ function App() {
         hasHydratedRemoteProjectRef.current = true;
         return;
       }
-
-      const persisted = loaded.state as PersistedProjectState;
-      const persistedProjectStore = persisted.projectStore || {};
-      const persistedAppStore = persisted.appStore || {};
-
-      useProjectStore.setState({
-        inputMode: persistedProjectStore.inputMode || "image",
-        referenceImages: persistedProjectStore.referenceImages || [],
-        initialPrompt: persistedProjectStore.initialPrompt || "",
-        assetsById: persistedProjectStore.assetsById || {},
-        commits: persistedProjectStore.commits || {},
-        head:
-          persistedProjectStore.head ??
-          persistedProjectStore.latestCommitHash ??
-          null,
-        latestCommitHash: persistedProjectStore.latestCommitHash ?? null,
-        executionConsoles: persistedProjectStore.executionConsoles || {},
-      });
-
-      const hasCommits =
-        Object.keys(persistedProjectStore.commits || {}).length > 0;
-      useAppStore.setState({
-        appState: hasCommits
-          ? persistedAppStore.appState || AppState.CODE_READY
-          : AppState.INITIAL,
-        updateInstruction: persistedAppStore.updateInstruction || "",
-        updateImages: persistedAppStore.updateImages || [],
-        inSelectAndEditMode: false,
-        selectedElement: null,
-      });
-
-      setCurrentProjectId(latestProject.id);
-
-      if (persisted.pendingTaskSession) {
-        savePendingTaskSession({
-          ...persisted.pendingTaskSession,
-          projectId: latestProject.id,
-        });
+      const pendingTaskSession = applyPersistedProjectState(
+        latestProject.id,
+        loaded.state as PersistedProjectState
+      );
+      if (pendingTaskSession) {
+        const pendingCommit =
+          useProjectStore.getState().commits[pendingTaskSession.commitHash];
+        if (pendingCommit) {
+          connectGenerationTask(
+            pendingCommit,
+            "resume",
+            pendingTaskSession.taskId
+          );
+        }
       }
 
       hasHydratedRemoteProjectRef.current = true;
@@ -937,7 +1042,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, isLoggedIn, setCurrentProjectId]);
+  }, [applyPersistedProjectState, authLoading, isLoggedIn]);
 
   useEffect(() => {
     const resumePendingTask = () => {
@@ -1335,7 +1440,10 @@ function App() {
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 eigent-scrollbar">
-                  <HistoryDisplay />
+                  <HistoryDisplay
+                    currentProjectId={currentProjectId}
+                    onOpenSavedProject={openSavedProject}
+                  />
                 </div>
               </div>
             ) : (

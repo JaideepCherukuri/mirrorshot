@@ -2,39 +2,15 @@ import { renderHistory, RenderedHistoryItem } from "./utils";
 import { useProjectStore } from "../../store/project-store";
 import { BsChevronDown, BsChevronRight } from "react-icons/bs";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useAppStore } from "../../store/app-store";
-import { AppState } from "../../types";
 import {
   fetchProjects,
-  loadProjectState,
   useAuthStore,
   type ProjectInfo,
 } from "../../lib/auth";
-import { savePendingTaskSession } from "../../lib/task-session";
 
-interface PersistedProjectState {
-  projectStore?: {
-    inputMode?: "image" | "video" | "text";
-    referenceImages?: string[];
-    initialPrompt?: string;
-    assetsById?: Record<string, any>;
-    commits?: Record<string, any>;
-    head?: string | null;
-    latestCommitHash?: string | null;
-    executionConsoles?: Record<number, string[]>;
-  };
-  appStore?: {
-    appState?: AppState;
-    updateInstruction?: string;
-    updateImages?: string[];
-    inSelectAndEditMode?: boolean;
-  };
-  pendingTaskSession?: {
-    taskId: string;
-    commitHash: string;
-    startedAt: number;
-    projectId?: string | null;
-  } | null;
+interface HistoryDisplayProps {
+  currentProjectId: string | null;
+  onOpenSavedProject: (projectId: string) => Promise<boolean> | boolean;
 }
 
 function MediaThumbnail({
@@ -141,13 +117,17 @@ function ExpandedMedia({
   );
 }
 
-export default function HistoryDisplay() {
+export default function HistoryDisplay({
+  currentProjectId,
+  onOpenSavedProject,
+}: HistoryDisplayProps) {
   const { commits, head, setHead } = useProjectStore();
   const isLoggedIn = useAuthStore((state) => state.isLoggedIn);
   const [expandedHash, setExpandedHash] = useState<string | null>(null);
   const [autoPlayHash, setAutoPlayHash] = useState<string | null>(null);
   const [savedProjects, setSavedProjects] = useState<ProjectInfo[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
+  const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
 
   // Clear auto-play flag when the expanded item changes
   useEffect(() => {
@@ -196,50 +176,17 @@ export default function HistoryDisplay() {
     };
   }, [isLoggedIn, Object.keys(commits).length]);
 
-  const handleLoadSavedProject = useCallback(async (projectId: string) => {
-    const loaded = await loadProjectState(projectId);
-    if (!loaded) {
-      return;
-    }
-
-    const persisted = loaded.state as PersistedProjectState;
-    const persistedProjectStore = persisted.projectStore || {};
-    const persistedAppStore = persisted.appStore || {};
-
-    useProjectStore.setState({
-      inputMode: persistedProjectStore.inputMode || "image",
-      referenceImages: persistedProjectStore.referenceImages || [],
-      initialPrompt: persistedProjectStore.initialPrompt || "",
-      assetsById: persistedProjectStore.assetsById || {},
-      commits: persistedProjectStore.commits || {},
-      head:
-        persistedProjectStore.head ??
-        persistedProjectStore.latestCommitHash ??
-        null,
-      latestCommitHash: persistedProjectStore.latestCommitHash ?? null,
-      executionConsoles: persistedProjectStore.executionConsoles || {},
-    });
-
-    useAppStore.setState({
-      appState:
-        Object.keys(persistedProjectStore.commits || {}).length > 0
-          ? persistedAppStore.appState || AppState.CODE_READY
-          : AppState.INITIAL,
-      updateInstruction: persistedAppStore.updateInstruction || "",
-      updateImages: persistedAppStore.updateImages || [],
-      inSelectAndEditMode: false,
-      selectedElement: null,
-    });
-
-    window.localStorage.setItem("current-project-id", JSON.stringify(projectId));
-
-    if (persisted.pendingTaskSession) {
-      savePendingTaskSession({
-        ...persisted.pendingTaskSession,
-        projectId,
-      });
-    }
-  }, []);
+  const handleLoadSavedProject = useCallback(
+    async (projectId: string) => {
+      setOpeningProjectId(projectId);
+      try {
+        await onOpenSavedProject(projectId);
+      } finally {
+        setOpeningProjectId(null);
+      }
+    },
+    [onOpenSavedProject],
+  );
 
   const savedSessionsSection = isLoggedIn ? (
     <div className="mb-3 rounded-xl border border-gray-200 bg-white/70 p-2 dark:border-zinc-800 dark:bg-zinc-900/40">
@@ -260,7 +207,12 @@ export default function HistoryDisplay() {
             <button
               key={project.id}
               onClick={() => handleLoadSavedProject(project.id)}
-              className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left transition-colors hover:bg-gray-100 dark:hover:bg-zinc-800"
+              disabled={openingProjectId !== null}
+              className={`flex w-full items-center justify-between rounded-lg px-2 py-2 text-left transition-colors ${
+                project.id === currentProjectId
+                  ? "bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-100"
+                  : "hover:bg-gray-100 dark:hover:bg-zinc-800"
+              }`}
             >
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium text-gray-900 dark:text-white">
@@ -271,7 +223,11 @@ export default function HistoryDisplay() {
                 </div>
               </div>
               <span className="ml-3 shrink-0 text-[10px] uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                Open
+                {openingProjectId === project.id
+                  ? "Opening"
+                  : project.id === currentProjectId
+                    ? "Current"
+                    : "Open"}
               </span>
             </button>
           ))}

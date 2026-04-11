@@ -56,7 +56,7 @@ function IconStrip({
           </button>
         )}
 
-        {/* Versions */}
+        {/* Sessions */}
         {showHistory && (
           <button
             onClick={onToggleHistory}
@@ -65,10 +65,10 @@ function IconStrip({
                 ? "text-[#222222] dark:text-[#e8ecff] bg-black/5 dark:bg-white/5"
                 : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-[#e8ecff] hover:bg-black/5 dark:hover:bg-white/5"
             }`}
-            title="Versions"
+            title="Sessions"
           >
             <LuClock className="w-[18px] h-[18px]" />
-            <span className="hidden text-[10px] leading-none lg:block">Versions</span>
+            <span className="hidden text-[10px] leading-none lg:block">Sessions</span>
           </button>
         )}
 

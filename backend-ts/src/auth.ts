@@ -13,6 +13,7 @@ const db = new Firestore({
 const usersCollection = db.collection("mirrorfast_users");
 const projectsCollection = db.collection("mirrorfast_projects");
 const snapshotsCollection = db.collection("mirrorfast_snapshots");
+const tasksCollection = db.collection("mirrorfast_tasks");
 
 // ---- Auth ----
 
@@ -116,6 +117,19 @@ export interface ProjectInfo {
   stack: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PersistedTaskSnapshot {
+  taskId: string;
+  userId: string | null;
+  status: "pending" | "running" | "completed" | "error" | "cancelled";
+  request: unknown;
+  messages: unknown[];
+  startedAt: number;
+  updatedAt: number;
+  closeCode: number;
+  closeReason: string;
+  expiresAt: string;
 }
 
 export async function saveProject(
@@ -250,4 +264,32 @@ export async function deleteProject(
   await batch.commit();
 
   return true;
+}
+
+// ---- Task Persistence ----
+
+export async function saveTaskSnapshot(
+  snapshot: PersistedTaskSnapshot,
+): Promise<void> {
+  await tasksCollection.doc(snapshot.taskId).set(snapshot, { merge: true });
+}
+
+export async function loadTaskSnapshot(
+  taskId: string,
+): Promise<PersistedTaskSnapshot | null> {
+  const doc = await tasksCollection.doc(taskId).get();
+  if (!doc.exists) {
+    return null;
+  }
+  return doc.data() as PersistedTaskSnapshot;
+}
+
+export async function listTaskSnapshots(
+  userId: string,
+): Promise<PersistedTaskSnapshot[]> {
+  const snapshot = await tasksCollection.where("userId", "==", userId).get();
+  return snapshot.docs
+    .map((doc) => doc.data() as PersistedTaskSnapshot)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 20);
 }

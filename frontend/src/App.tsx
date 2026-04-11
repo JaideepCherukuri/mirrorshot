@@ -4,11 +4,18 @@ import { AppState, AppTheme, EditorTheme, Settings } from "./types";
 import { IS_RUNNING_ON_CLOUD } from "./config";
 import { OnboardingNote } from "./components/messages/OnboardingNote";
 import { usePersistedState } from "./hooks/usePersistedState";
-import { useAuthStore, initAuth } from "./lib/auth";
+import {
+  useAuthStore,
+  initAuth,
+  fetchProjects,
+  loadProjectState,
+  saveProjectState,
+} from "./lib/auth";
 import {
   clearPendingTaskSession,
   loadPendingTaskSession,
   savePendingTaskSession,
+  type PendingTaskSession,
 } from "./lib/task-session";
 import LoginDialog from "./components/auth/LoginDialog";
 import { USER_CLOSE_WEB_SOCKET_CODE } from "./constants";
@@ -39,6 +46,45 @@ import StartPane from "./components/start-pane/StartPane";
 import SettingsTab from "./components/settings/SettingsTab";
 import { Commit } from "./components/commits/types";
 import { createCommit } from "./components/commits/utils";
+
+interface PersistedProjectState {
+  projectStore?: {
+    inputMode?: "image" | "video" | "text";
+    referenceImages?: string[];
+    initialPrompt?: string;
+    assetsById?: Record<string, any>;
+    commits?: Record<string, Commit>;
+    head?: string | null;
+    latestCommitHash?: string | null;
+    executionConsoles?: Record<number, string[]>;
+  };
+  appStore?: {
+    appState?: AppState;
+    updateInstruction?: string;
+    updateImages?: string[];
+    inSelectAndEditMode?: boolean;
+  };
+  pendingTaskSession?: PendingTaskSession | null;
+  savedAt?: number;
+}
+
+function buildProjectTitle(commits: Record<string, Commit>, latestCommitHash: string | null) {
+  if (!latestCommitHash || !commits[latestCommitHash]) {
+    return "Untitled";
+  }
+
+  const latestCommit = commits[latestCommitHash];
+  if (latestCommit.type === "code_create") {
+    return "Imported project";
+  }
+
+  if (latestCommit.type === "ai_create") {
+    const prompt = latestCommit.inputs.text?.trim();
+    return prompt ? prompt.slice(0, 80) : "Screenshot session";
+  }
+
+  return latestCommit.inputs.text?.trim().slice(0, 80) || "Edited session";
+}
 
 function App() {
   // Auth
@@ -115,10 +161,16 @@ function App() {
     AppTheme.SYSTEM,
     "app-theme"
   );
+  const [currentProjectId, setCurrentProjectId] = usePersistedState<string | null>(
+    null,
+    "current-project-id"
+  );
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const activeTaskIdRef = useRef<string | null>(null);
+  const hasHydratedRemoteProjectRef = useRef(false);
+  const saveProjectTimeoutRef = useRef<number | null>(null);
   const lastThinkingEventIdRef = useRef<Record<number, string>>({});
   const lastAssistantEventIdRef = useRef<Record<number, string>>({});
   const lastToolEventIdRef = useRef<Record<number, string>>({});
@@ -205,6 +257,7 @@ function App() {
   // Functions
   const reset = () => {
     clearActiveTask();
+    setCurrentProjectId(null);
     wsRef.current = null;
     setAppState(AppState.INITIAL);
     setUpdateInstruction("");
@@ -317,6 +370,7 @@ function App() {
     savePendingTaskSession({
       taskId,
       commitHash: commit.hash,
+      projectId: currentProjectId,
       startedAt:
         resumedStartedAt ??
         earliestRequestStartedAt ??
@@ -762,6 +816,85 @@ function App() {
   }
 
   useEffect(() => {
+    if (authLoading || !isLoggedIn || hasHydratedRemoteProjectRef.current) {
+      return;
+    }
+
+    const localCommits = Object.keys(useProjectStore.getState().commits);
+    if (localCommits.length > 0) {
+      hasHydratedRemoteProjectRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async () => {
+      const projects = await fetchProjects();
+      if (cancelled) return;
+
+      const latestProject = [...projects].sort((a, b) =>
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      )[0];
+
+      if (!latestProject) {
+        hasHydratedRemoteProjectRef.current = true;
+        return;
+      }
+
+      const loaded = await loadProjectState(latestProject.id);
+      if (cancelled || !loaded) {
+        hasHydratedRemoteProjectRef.current = true;
+        return;
+      }
+
+      const persisted = loaded.state as PersistedProjectState;
+      const persistedProjectStore = persisted.projectStore || {};
+      const persistedAppStore = persisted.appStore || {};
+
+      useProjectStore.setState({
+        inputMode: persistedProjectStore.inputMode || "image",
+        referenceImages: persistedProjectStore.referenceImages || [],
+        initialPrompt: persistedProjectStore.initialPrompt || "",
+        assetsById: persistedProjectStore.assetsById || {},
+        commits: persistedProjectStore.commits || {},
+        head:
+          persistedProjectStore.head ??
+          persistedProjectStore.latestCommitHash ??
+          null,
+        latestCommitHash: persistedProjectStore.latestCommitHash ?? null,
+        executionConsoles: persistedProjectStore.executionConsoles || {},
+      });
+
+      const hasCommits =
+        Object.keys(persistedProjectStore.commits || {}).length > 0;
+      useAppStore.setState({
+        appState: hasCommits
+          ? persistedAppStore.appState || AppState.CODE_READY
+          : AppState.INITIAL,
+        updateInstruction: persistedAppStore.updateInstruction || "",
+        updateImages: persistedAppStore.updateImages || [],
+        inSelectAndEditMode: false,
+        selectedElement: null,
+      });
+
+      setCurrentProjectId(latestProject.id);
+
+      if (persisted.pendingTaskSession) {
+        savePendingTaskSession({
+          ...persisted.pendingTaskSession,
+          projectId: latestProject.id,
+        });
+      }
+
+      hasHydratedRemoteProjectRef.current = true;
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, isLoggedIn, setCurrentProjectId]);
+
+  useEffect(() => {
     const resumePendingTask = () => {
       if (authLoading || document.visibilityState === "hidden") {
         return;
@@ -806,6 +939,73 @@ function App() {
       }
     };
   }, [authLoading]);
+
+  useEffect(() => {
+    if (authLoading || !isLoggedIn) {
+      return;
+    }
+
+    const projectState = useProjectStore.getState();
+    const commitCount = Object.keys(projectState.commits).length;
+    if (commitCount === 0) {
+      return;
+    }
+
+    if (saveProjectTimeoutRef.current !== null) {
+      window.clearTimeout(saveProjectTimeoutRef.current);
+    }
+
+    saveProjectTimeoutRef.current = window.setTimeout(() => {
+      const latestProjectState = useProjectStore.getState();
+      const latestAppState = useAppStore.getState();
+      const pendingTaskSession = loadPendingTaskSession();
+      const state: PersistedProjectState = {
+        projectStore: {
+          inputMode: latestProjectState.inputMode,
+          referenceImages: latestProjectState.referenceImages,
+          initialPrompt: latestProjectState.initialPrompt,
+          assetsById: latestProjectState.assetsById,
+          commits: latestProjectState.commits,
+          head: latestProjectState.head,
+          latestCommitHash: latestProjectState.latestCommitHash,
+          executionConsoles: latestProjectState.executionConsoles,
+        },
+        appStore: {
+          appState: latestAppState.appState,
+          updateInstruction: latestAppState.updateInstruction,
+          updateImages: latestAppState.updateImages,
+          inSelectAndEditMode: latestAppState.inSelectAndEditMode,
+        },
+        pendingTaskSession,
+        savedAt: Date.now(),
+      };
+
+      void saveProjectState(
+        currentProjectId,
+        buildProjectTitle(
+          latestProjectState.commits,
+          latestProjectState.latestCommitHash
+        ),
+        settings.generatedCodeConfig,
+        state
+      ).then((projectId) => {
+        if (projectId) {
+          setCurrentProjectId(projectId);
+          const currentPendingTask = loadPendingTaskSession();
+          if (currentPendingTask && currentPendingTask.projectId !== projectId) {
+            savePendingTaskSession({ ...currentPendingTask, projectId });
+          }
+        }
+      });
+    }, 1200);
+
+    return () => {
+      if (saveProjectTimeoutRef.current !== null) {
+        window.clearTimeout(saveProjectTimeoutRef.current);
+        saveProjectTimeoutRef.current = null;
+      }
+    };
+  }, [authLoading, isLoggedIn, commits, head, appState, currentProjectId, settings.generatedCodeConfig, setCurrentProjectId]);
 
   // Initial version creation
   function doCreate(
@@ -1005,7 +1205,7 @@ function App() {
           isHistoryOpen={isHistoryOpen}
           isEditorOpen={!isHistoryOpen && !isSettingsOpen}
           isSettingsOpen={isSettingsOpen}
-          showHistory={isCodingOrReady}
+          showHistory={isLoggedIn}
           showEditor={isCodingOrReady}
           onToggleHistory={() => {
             setIsHistoryOpen((prev) => !prev);
@@ -1079,7 +1279,7 @@ function App() {
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 dark:border-white/5">
                   <h2 className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                    Versions
+                    Sessions
                   </h2>
                   <button
                     onClick={() => setIsHistoryOpen(false)}

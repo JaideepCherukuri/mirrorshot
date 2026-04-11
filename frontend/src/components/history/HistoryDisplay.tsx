@@ -2,6 +2,40 @@ import { renderHistory, RenderedHistoryItem } from "./utils";
 import { useProjectStore } from "../../store/project-store";
 import { BsChevronDown, BsChevronRight } from "react-icons/bs";
 import { useState, useRef, useEffect, useCallback } from "react";
+import { useAppStore } from "../../store/app-store";
+import { AppState } from "../../types";
+import {
+  fetchProjects,
+  loadProjectState,
+  useAuthStore,
+  type ProjectInfo,
+} from "../../lib/auth";
+import { savePendingTaskSession } from "../../lib/task-session";
+
+interface PersistedProjectState {
+  projectStore?: {
+    inputMode?: "image" | "video" | "text";
+    referenceImages?: string[];
+    initialPrompt?: string;
+    assetsById?: Record<string, any>;
+    commits?: Record<string, any>;
+    head?: string | null;
+    latestCommitHash?: string | null;
+    executionConsoles?: Record<number, string[]>;
+  };
+  appStore?: {
+    appState?: AppState;
+    updateInstruction?: string;
+    updateImages?: string[];
+    inSelectAndEditMode?: boolean;
+  };
+  pendingTaskSession?: {
+    taskId: string;
+    commitHash: string;
+    startedAt: number;
+    projectId?: string | null;
+  } | null;
+}
 
 function MediaThumbnail({
   item,
@@ -109,8 +143,11 @@ function ExpandedMedia({
 
 export default function HistoryDisplay() {
   const { commits, head, setHead } = useProjectStore();
+  const isLoggedIn = useAuthStore((state) => state.isLoggedIn);
   const [expandedHash, setExpandedHash] = useState<string | null>(null);
   const [autoPlayHash, setAutoPlayHash] = useState<string | null>(null);
+  const [savedProjects, setSavedProjects] = useState<ProjectInfo[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
 
   // Clear auto-play flag when the expanded item changes
   useEffect(() => {
@@ -133,10 +170,130 @@ export default function HistoryDisplay() {
   // Annotate history items with a summary, parent version, etc.
   const renderedHistory = renderHistory(flatHistory);
 
-  if (renderedHistory.length === 0) return null;
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setSavedProjects([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingProjects(true);
+
+    void fetchProjects()
+      .then((projects) => {
+        if (!cancelled) {
+          setSavedProjects(projects);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingProjects(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn, Object.keys(commits).length]);
+
+  const handleLoadSavedProject = useCallback(async (projectId: string) => {
+    const loaded = await loadProjectState(projectId);
+    if (!loaded) {
+      return;
+    }
+
+    const persisted = loaded.state as PersistedProjectState;
+    const persistedProjectStore = persisted.projectStore || {};
+    const persistedAppStore = persisted.appStore || {};
+
+    useProjectStore.setState({
+      inputMode: persistedProjectStore.inputMode || "image",
+      referenceImages: persistedProjectStore.referenceImages || [],
+      initialPrompt: persistedProjectStore.initialPrompt || "",
+      assetsById: persistedProjectStore.assetsById || {},
+      commits: persistedProjectStore.commits || {},
+      head:
+        persistedProjectStore.head ??
+        persistedProjectStore.latestCommitHash ??
+        null,
+      latestCommitHash: persistedProjectStore.latestCommitHash ?? null,
+      executionConsoles: persistedProjectStore.executionConsoles || {},
+    });
+
+    useAppStore.setState({
+      appState:
+        Object.keys(persistedProjectStore.commits || {}).length > 0
+          ? persistedAppStore.appState || AppState.CODE_READY
+          : AppState.INITIAL,
+      updateInstruction: persistedAppStore.updateInstruction || "",
+      updateImages: persistedAppStore.updateImages || [],
+      inSelectAndEditMode: false,
+      selectedElement: null,
+    });
+
+    window.localStorage.setItem("current-project-id", JSON.stringify(projectId));
+
+    if (persisted.pendingTaskSession) {
+      savePendingTaskSession({
+        ...persisted.pendingTaskSession,
+        projectId,
+      });
+    }
+  }, []);
+
+  const savedSessionsSection = isLoggedIn ? (
+    <div className="mb-3 rounded-xl border border-gray-200 bg-white/70 p-2 dark:border-zinc-800 dark:bg-zinc-900/40">
+      <div className="px-2 pb-2 text-[10px] font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
+        Saved Sessions
+      </div>
+      {loadingProjects ? (
+        <div className="px-2 py-3 text-sm text-gray-500 dark:text-gray-400">
+          Loading sessions...
+        </div>
+      ) : savedProjects.length === 0 ? (
+        <div className="px-2 py-3 text-sm text-gray-500 dark:text-gray-400">
+          No saved sessions yet.
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {savedProjects.map((project) => (
+            <button
+              key={project.id}
+              onClick={() => handleLoadSavedProject(project.id)}
+              className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left transition-colors hover:bg-gray-100 dark:hover:bg-zinc-800"
+            >
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium text-gray-900 dark:text-white">
+                  {project.title}
+                </div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">
+                  {new Date(project.updatedAt).toLocaleString()}
+                </div>
+              </div>
+              <span className="ml-3 shrink-0 text-[10px] uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                Open
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  if (renderedHistory.length === 0) {
+    return (
+      <div>
+        {savedSessionsSection}
+        <div className="rounded-xl border border-dashed border-gray-200 bg-white/70 px-4 py-6 text-center text-sm text-gray-500 dark:border-zinc-800 dark:bg-zinc-900/40 dark:text-gray-400">
+          No versions in the current session yet.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">
+      {savedSessionsSection}
       {[...renderedHistory].reverse().map((item, _reverseIndex) => {
         const versionNumber = renderedHistory.length - _reverseIndex;
         const isActive = item.hash === head;

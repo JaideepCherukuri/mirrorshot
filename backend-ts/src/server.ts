@@ -22,6 +22,10 @@ import {
   listProjects,
   loadProject,
   deleteProject,
+  saveTaskSnapshot,
+  loadTaskSnapshot,
+  listTaskSnapshots,
+  type PersistedTaskSnapshot,
 } from "./auth.js";
 
 const PORT = parseInt(process.env.PORT || "7001", 10);
@@ -34,7 +38,8 @@ const GENERATION_TIMEOUT_MS = parseInt(
 );
 const TASK_HEARTBEAT_MS = 15_000;
 const TASK_HEARTBEAT_IDLE_MS = 45_000;
-const TASK_RETENTION_MS = 30 * 60 * 1000;
+const TASK_RETENTION_MS = 24 * 60 * 60 * 1000;
+const REMOTE_TASK_POLL_MS = 2000;
 
 type TaskStatus = "pending" | "running" | "completed" | "error" | "cancelled";
 
@@ -55,6 +60,7 @@ interface GenerationTask {
   messageSequence: number;
   lastProgressAt: number;
   lastHeartbeatAt: number;
+  persistTimer: NodeJS.Timeout | null;
 }
 
 const activeTasks = new Map<string, GenerationTask>();
@@ -64,6 +70,63 @@ function sendWsMessage(ws: WebSocket, msg: WsMessage) {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(msg));
   }
+}
+
+function compactPersistedMessages(messages: WsMessage[]) {
+  const latestSetCodeByVariant = new Map<number, WsMessage>();
+  const retained: WsMessage[] = [];
+
+  for (const message of messages) {
+    if (message.type === "setCode") {
+      latestSetCodeByVariant.set(message.variantIndex, message);
+      continue;
+    }
+    retained.push(message);
+  }
+
+  const compacted = [
+    ...retained.slice(-300),
+    ...Array.from(latestSetCodeByVariant.values()),
+  ];
+  return compacted;
+}
+
+function toTaskSnapshot(task: GenerationTask): PersistedTaskSnapshot {
+  return {
+    taskId: task.id,
+    userId: task.userId,
+    status: task.status,
+    request: task.request,
+    messages: compactPersistedMessages(task.messages),
+    startedAt: task.startedAt,
+    updatedAt: task.updatedAt,
+    closeCode: task.closeCode,
+    closeReason: task.closeReason,
+    expiresAt: new Date(Date.now() + TASK_RETENTION_MS).toISOString(),
+  };
+}
+
+async function persistTask(task: GenerationTask) {
+  try {
+    await saveTaskSnapshot(toTaskSnapshot(task));
+  } catch (error: any) {
+    console.error(
+      `[TASK] persist failure taskId=${task.id} error=${(error?.message || String(error)).substring(0, 300)}`,
+    );
+  }
+}
+
+function scheduleTaskPersist(task: GenerationTask) {
+  if (task.persistTimer) {
+    return;
+  }
+
+  task.persistTimer = setTimeout(() => {
+    task.persistTimer = null;
+    void persistTask(task);
+  }, 500);
+
+  task.persistTimer.unref?.();
 }
 
 function isHeartbeatMessage(msg: WsMessage) {
@@ -95,6 +158,8 @@ function broadcastTaskMessage(task: GenerationTask, msg: WsMessage) {
   for (const subscriber of task.subscribers) {
     sendWsMessage(subscriber, normalizedMsg);
   }
+
+  scheduleTaskPersist(task);
 }
 
 function closeTaskSubscribers(task: GenerationTask, code: number, reason = "") {
@@ -116,6 +181,10 @@ function closeTaskSubscribers(task: GenerationTask, code: number, reason = "") {
 function scheduleTaskCleanup(task: GenerationTask) {
   if (task.cleanupTimer) {
     clearTimeout(task.cleanupTimer);
+  }
+  if (task.persistTimer) {
+    clearTimeout(task.persistTimer);
+    task.persistTimer = null;
   }
 
   task.cleanupTimer = setTimeout(() => {
@@ -182,6 +251,7 @@ function finalizeTask(
   stopTaskHeartbeat(task);
   closeTaskSubscribers(task, closeCode, closeReason);
   scheduleTaskCleanup(task);
+  void persistTask(task);
 
   console.log(
     `[TASK] finalized taskId=${task.id} status=${status} closeCode=${closeCode}`,
@@ -201,6 +271,68 @@ function attachSubscriber(task: GenerationTask, ws: WebSocket) {
       ws.close(task.closeCode, task.closeReason);
     } catch {}
   }
+}
+
+function attachPersistedTaskSubscriber(
+  taskId: string,
+  snapshot: PersistedTaskSnapshot,
+  ws: WebSocket,
+) {
+  const seenEventIds = new Set<string>();
+  const sendSnapshotMessages = (messages: WsMessage[]) => {
+    for (const rawMessage of messages) {
+      const message = rawMessage as WsMessage;
+      const eventId = message.eventId || `${taskId}-persisted`;
+      if (seenEventIds.has(eventId)) {
+        continue;
+      }
+      seenEventIds.add(eventId);
+      sendWsMessage(ws, message);
+    }
+  };
+
+  sendSnapshotMessages((snapshot.messages || []) as WsMessage[]);
+
+  const closeIfTerminal = (status: TaskStatus, closeCode: number, closeReason: string) => {
+    if (status === "completed" || status === "error" || status === "cancelled") {
+      try {
+        ws.close(closeCode || 1000, closeReason || "");
+      } catch {}
+      return true;
+    }
+    return false;
+  };
+
+  if (closeIfTerminal(snapshot.status, snapshot.closeCode, snapshot.closeReason)) {
+    return;
+  }
+
+  const interval = setInterval(async () => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      clearInterval(interval);
+      return;
+    }
+
+    const latest = await loadTaskSnapshot(taskId);
+    if (!latest) {
+      clearInterval(interval);
+      try {
+        ws.close(APP_ERROR_WEB_SOCKET_CODE, "Generation session expired");
+      } catch {}
+      return;
+    }
+
+    sendSnapshotMessages((latest.messages || []) as WsMessage[]);
+    if (closeIfTerminal(latest.status, latest.closeCode, latest.closeReason)) {
+      clearInterval(interval);
+    }
+  }, REMOTE_TASK_POLL_MS);
+
+  interval.unref?.();
+
+  ws.on("close", () => {
+    clearInterval(interval);
+  });
 }
 
 function createLinkedAbortSignal(parent: AbortSignal, timeoutMs: number) {
@@ -489,6 +621,7 @@ async function startTask(task: GenerationTask) {
   task.status = "running";
   task.updatedAt = Date.now();
   startTaskHeartbeat(task);
+  void persistTask(task);
 
   console.log(
     `[TASK] starting taskId=${task.id} mode=${task.request.generationType} input=${task.request.inputMode}`,
@@ -552,10 +685,12 @@ function createTask(
     messageSequence: 0,
     lastProgressAt: now,
     lastHeartbeatAt: 0,
+    persistTimer: null,
   };
 
   activeTasks.set(taskId, task);
   scheduleTaskCleanup(task);
+  void persistTask(task);
   return task;
 }
 
@@ -668,6 +803,33 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (path === "/api/tasks" && req.method === "GET") {
+    const user = getUserFromReq(req);
+    if (!user) {
+      json(res, 401, { error: "Unauthorized" });
+      return;
+    }
+    const tasks = await listTaskSnapshots(user.id);
+    json(res, 200, { tasks });
+    return;
+  }
+
+  if (path.startsWith("/api/tasks/") && req.method === "GET") {
+    const user = getUserFromReq(req);
+    if (!user) {
+      json(res, 401, { error: "Unauthorized" });
+      return;
+    }
+    const taskId = path.split("/api/tasks/")[1];
+    const task = await loadTaskSnapshot(taskId);
+    if (!task || task.userId !== user.id) {
+      json(res, 404, { error: "Task not found" });
+      return;
+    }
+    json(res, 200, { task });
+    return;
+  }
+
   if (path === "/api/projects" && req.method === "POST") {
     const user = getUserFromReq(req);
     if (!user) {
@@ -752,7 +914,22 @@ wss.on("connection", (ws, req) => {
       if (message.action === "resume") {
         const task = activeTasks.get(message.taskId);
         if (!task) {
-          ws.close(APP_ERROR_WEB_SOCKET_CODE, "Generation session expired");
+          const persistedTask = await loadTaskSnapshot(message.taskId);
+          if (!persistedTask) {
+            ws.close(APP_ERROR_WEB_SOCKET_CODE, "Generation session expired");
+            return;
+          }
+          if (persistedTask.userId && !user?.id) {
+            ws.close(APP_ERROR_WEB_SOCKET_CODE, "Unauthorized");
+            return;
+          }
+          if (persistedTask.userId && user?.id && persistedTask.userId !== user.id) {
+            ws.close(APP_ERROR_WEB_SOCKET_CODE, "Generation session not found");
+            return;
+          }
+
+          console.log(`[TASK] remote resume requested taskId=${message.taskId}`);
+          attachPersistedTaskSubscriber(message.taskId, persistedTask, ws);
           return;
         }
 

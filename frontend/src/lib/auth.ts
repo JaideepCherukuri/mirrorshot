@@ -112,6 +112,19 @@ export interface ProjectInfo {
   updatedAt: string;
 }
 
+export interface TaskInfo {
+  taskId: string;
+  userId: string | null;
+  status: "pending" | "running" | "completed" | "error" | "cancelled";
+  request: unknown;
+  messages: unknown[];
+  startedAt: number;
+  updatedAt: number;
+  closeCode: number;
+  closeReason: string;
+  expiresAt: string;
+}
+
 function authHeaders(): Record<string, string> {
   const token = useAuthStore.getState().token;
   return token
@@ -160,4 +173,24 @@ export async function deleteProjectApi(projectId: string): Promise<boolean> {
     headers: authHeaders(),
   });
   return res.ok;
+}
+
+export async function fetchTasks(): Promise<TaskInfo[]> {
+  const res = await fetch(`${HTTP_BACKEND_URL}/api/tasks`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.tasks || [];
+}
+
+export async function loadTaskState(
+  taskId: string,
+): Promise<TaskInfo | null> {
+  const res = await fetch(`${HTTP_BACKEND_URL}/api/tasks/${taskId}`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data.task || null;
 }

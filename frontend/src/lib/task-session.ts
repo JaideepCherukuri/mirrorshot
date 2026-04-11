@@ -4,6 +4,7 @@ export interface PendingTaskSession {
   taskId: string;
   commitHash: string;
   startedAt: number;
+  projectId?: string | null;
 }
 
 export function savePendingTaskSession(session: PendingTaskSession) {

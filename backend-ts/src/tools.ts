@@ -6,6 +6,7 @@ import type { AgentFileState } from "./types.js";
 const IMAGE_GENERATION_MODEL = "gemini-3.1-flash-image-preview";
 const DEFAULT_IMAGE_GENERATION_CONCURRENCY = 3;
 const sharedGeneratedImageCache = new Map<string, string>();
+const PREVIEW_EMIT_STEP = 120;
 
 export interface ToolProgressUpdate {
   toolCallId: string;
@@ -26,6 +27,92 @@ export interface CreateToolsOptions {
   imageCache?: Map<string, string>;
   openAiApiKey?: string;
   openAiBaseUrl?: string | null;
+}
+
+function extractPartialJsonStringField(input: string, fieldName: string) {
+  const fieldIndex = input.indexOf(`"${fieldName}"`);
+  if (fieldIndex === -1) {
+    return null;
+  }
+
+  let cursor = fieldIndex + fieldName.length + 2;
+  while (cursor < input.length && /\s/.test(input[cursor])) {
+    cursor += 1;
+  }
+  if (input[cursor] !== ":") {
+    return null;
+  }
+
+  cursor += 1;
+  while (cursor < input.length && /\s/.test(input[cursor])) {
+    cursor += 1;
+  }
+  if (input[cursor] !== "\"") {
+    return null;
+  }
+
+  cursor += 1;
+  let value = "";
+  let escaping = false;
+
+  while (cursor < input.length) {
+    const char = input[cursor++];
+
+    if (escaping) {
+      switch (char) {
+        case "n":
+          value += "\n";
+          break;
+        case "r":
+          value += "\r";
+          break;
+        case "t":
+          value += "\t";
+          break;
+        case "\"":
+          value += "\"";
+          break;
+        case "\\":
+          value += "\\";
+          break;
+        case "/":
+          value += "/";
+          break;
+        case "b":
+          value += "\b";
+          break;
+        case "f":
+          value += "\f";
+          break;
+        case "u": {
+          const hex = input.slice(cursor, cursor + 4);
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+            value += String.fromCharCode(parseInt(hex, 16));
+            cursor += 4;
+          }
+          break;
+        }
+        default:
+          value += char;
+          break;
+      }
+      escaping = false;
+      continue;
+    }
+
+    if (char === "\\") {
+      escaping = true;
+      continue;
+    }
+
+    if (char === "\"") {
+      return value;
+    }
+
+    value += char;
+  }
+
+  return value;
 }
 
 function buildImageCacheKey(provider: string, prompt: string) {
@@ -147,10 +234,34 @@ export function createTools(
   onCodeUpdate: (code: string) => void,
   options: CreateToolsOptions = {},
 ) {
+  const toolInputBuffers = new Map<string, string>();
+  const toolPreviewLengths = new Map<string, number>();
+
+  const maybeEmitDraftPreview = (toolCallId: string) => {
+    const bufferedInput = toolInputBuffers.get(toolCallId);
+    if (!bufferedInput) {
+      return;
+    }
+
+    const previewContent = extractPartialJsonStringField(bufferedInput, "content");
+    if (!previewContent || previewContent.trim().length < 80) {
+      return;
+    }
+
+    const previousLength = toolPreviewLengths.get(toolCallId) || 0;
+    const delta = previewContent.length - previousLength;
+    if (previousLength > 0 && delta < PREVIEW_EMIT_STEP) {
+      return;
+    }
+
+    toolPreviewLengths.set(toolCallId, previewContent.length);
+    onCodeUpdate(previewContent);
+  };
+
   const tools: Record<string, any> = {
     create_file: tool({
       description:
-        "Create the main HTML file for the app. Use exactly once to write the full HTML. Returns a success message and file metadata.",
+        "Create the main HTML file for the app. Use exactly once to write the full HTML. Prefer getting the full page on screen quickly over chasing perfect asset fidelity before anything is visible. Returns a success message and file metadata.",
       inputSchema: z.object({
         path: z
           .string()
@@ -158,10 +269,21 @@ export function createTools(
           .describe("Path for the main HTML file. Use index.html if unsure."),
         content: z.string().describe("Full HTML for the single-file app."),
       }),
-      execute: async ({ path, content }) => {
+      onInputStart: async ({ toolCallId }) => {
+        toolInputBuffers.set(toolCallId, "");
+        toolPreviewLengths.set(toolCallId, 0);
+      },
+      onInputDelta: async ({ toolCallId, inputTextDelta }) => {
+        const nextBuffer = (toolInputBuffers.get(toolCallId) || "") + inputTextDelta;
+        toolInputBuffers.set(toolCallId, nextBuffer);
+        maybeEmitDraftPreview(toolCallId);
+      },
+      execute: async ({ path, content }, execOptions) => {
         fileState.path = path || "index.html";
         fileState.content = content;
         onCodeUpdate(content);
+        toolInputBuffers.delete(execOptions.toolCallId);
+        toolPreviewLengths.delete(execOptions.toolCallId);
         return {
           path: fileState.path,
           size: content.length,
@@ -230,7 +352,7 @@ export function createTools(
   if (imageGenerationEnabled && hasImageProvider) {
     tools.generate_images = tool({
       description:
-        "Generate image URLs from prompts. Use to replace placeholder images. You can pass multiple prompts at once.",
+        "Generate image URLs from prompts. Use sparingly and only for a small number of critical, distinctive assets that materially affect fidelity. Do not block the first complete page on decorative image generation. You can pass multiple prompts at once.",
       inputSchema: z.object({
         prompts: z
           .array(z.string().describe("Prompt describing a single image to generate."))

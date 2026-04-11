@@ -392,6 +392,50 @@ function buildIncompleteOutputPrompt() {
   ].join(" ");
 }
 
+interface DraftCandidate {
+  code: string;
+  score: number | null;
+}
+
+function getLatestVariantCode(task: GenerationTask, variantIndex: number) {
+  for (let index = task.messages.length - 1; index >= 0; index--) {
+    const message = task.messages[index];
+    if (
+      message.type === "setCode" &&
+      message.variantIndex === variantIndex &&
+      typeof message.value === "string"
+    ) {
+      return message.value;
+    }
+  }
+
+  return "";
+}
+
+function chooseBetterDraft(
+  current: DraftCandidate | null,
+  next: DraftCandidate | null,
+) {
+  if (!next || next.code.trim().length < 200) {
+    return current;
+  }
+
+  if (!current) {
+    return next;
+  }
+
+  const currentScore = current.score ?? -1;
+  const nextScore = next.score ?? -1;
+  if (nextScore > currentScore + 0.015) {
+    return next;
+  }
+  if (currentScore > nextScore + 0.015) {
+    return current;
+  }
+
+  return next.code.length >= current.code.length ? next : current;
+}
+
 async function handleGeneration(
   task: GenerationTask,
   request: GenerationRequest,
@@ -427,6 +471,14 @@ async function handleGeneration(
   const tasks = variants.map(async (variantPlan, index) => {
     let lastError: string | null = null;
     let feedbackInstruction: string | null = null;
+    let bestDraft: DraftCandidate | null = null;
+
+    const rememberDraft = (code: string, score: number | null = null) => {
+      bestDraft = chooseBetterDraft(bestDraft, {
+        code,
+        score,
+      });
+    };
 
     for (let attemptIndex = 0; attemptIndex < variantPlan.attempts.length; attemptIndex++) {
       const attempt = variantPlan.attempts[attemptIndex];
@@ -462,6 +514,7 @@ async function handleGeneration(
 
         if (!isAcceptableGenerationResult(result)) {
           lastError = "Generation output was too incomplete to accept.";
+          rememberDraft(result, null);
           feedbackInstruction = buildIncompleteOutputPrompt();
           console.warn(
             `[TASK] variant result rejected taskId=${task.id} variant=${index} model=${attempt.modelId}`,
@@ -489,6 +542,7 @@ async function handleGeneration(
               const scorePercent = (quickEvaluation.score * 100).toFixed(1);
               if (!quickEvaluation.accepted) {
                 lastError = quickEvaluation.summary;
+                rememberDraft(result, quickEvaluation.score);
                 feedbackInstruction = buildVisualCorrectionPrompt(quickEvaluation);
                 broadcastTaskMessage(task, {
                   type: "status",
@@ -533,6 +587,7 @@ async function handleGeneration(
               const scorePercent = (evaluation.score * 100).toFixed(1);
               if (!evaluation.accepted) {
                 lastError = evaluation.summary;
+                rememberDraft(result, evaluation.score);
                 feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
                 broadcastTaskMessage(task, {
                   type: "status",
@@ -573,6 +628,7 @@ async function handleGeneration(
             ? "Generation timed out."
             : "Generation cancelled."
           : errorMsg;
+        rememberDraft(getLatestVariantCode(task, index), null);
         const logError = lastError ?? errorMsg;
 
         console.error(
@@ -584,6 +640,29 @@ async function handleGeneration(
     const normalizedError = abortSignal.aborted
       ? lastError || "Generation cancelled."
       : lastError || "All model attempts failed.";
+
+    const fallbackCode =
+      bestDraft && typeof (bestDraft as DraftCandidate).code === "string"
+        ? (bestDraft as DraftCandidate).code
+        : "";
+    if (!abortSignal.aborted && fallbackCode) {
+      broadcastTaskMessage(task, {
+        type: "status",
+        value: "Returning best available draft for further iteration.",
+        variantIndex: index,
+      });
+      broadcastTaskMessage(task, {
+        type: "setCode",
+        value: fallbackCode,
+        variantIndex: index,
+      });
+      broadcastTaskMessage(task, {
+        type: "variantComplete",
+        value: "Returned best available draft",
+        variantIndex: index,
+      });
+      return fallbackCode;
+    }
 
     const errorText = normalizedError.substring(0, 500);
     broadcastTaskMessage(task, {

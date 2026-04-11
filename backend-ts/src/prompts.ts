@@ -99,7 +99,7 @@ function getStackPolicy(stack: Stack): string {
 
 function getImagePolicy(enabled: boolean): string {
   return enabled
-    ? "Use generate_images for missing assets when needed. Use the generated image URL directly in your code. Do not use any other URL for this request. Use descriptive prompts for image generation. For example, do not use 'placeholder image' as a prompt. Instead, use a descriptive prompt like 'A picture of a dog playing in the park'."
+    ? "Use generate_images only when a small number of distinctive assets materially affect fidelity. Do not spend the first pass generating decorative artwork, generic album covers, stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use the generated image URL directly in your code and use descriptive prompts."
     : "Do not generate images. Use simple colored div placeholders instead of images.";
 }
 
@@ -160,6 +160,7 @@ ${stackPolicy}
 - Make sure to make it look modern and sleek.
 - Use modern, professional fonts and colors.
 - Follow UX best practices.
+- For text-only requests, avoid calling generate_images unless the user explicitly asks for bespoke generated imagery or the page would be obviously broken without it.
 - ${imagePolicy}`,
     });
   } else if (inputMode === "image") {
@@ -174,6 +175,7 @@ ${stackPolicy}
 - Pay close attention to background color, text color, font size, font family, padding, margin, border, etc. Match the colors and sizes exactly.
 - For mobile screenshots, do not include the device frame or browser chrome; focus only on the actual UI mockups.
 - ${imagePolicy}
+- Prioritize delivering a complete, working first draft quickly. Only spend extra time on bespoke imagery if it is actually needed for fidelity.
 - If some functionality requires a backend call, just mock the data instead.
 - MAKE THE APP FUNCTIONAL using JavaScript.
 
@@ -200,6 +202,7 @@ ${stackPolicy}`;
 - Make the app look exactly like what you see in the video.
 - Pay close attention to background color, text color, font size, font family, padding, margin, border, etc.
 - ${imagePolicy}
+- Prioritize recreating layout, states, and interactions before spending time on non-critical bespoke imagery.
 - If some functionality requires a backend call, just mock the data instead.
 - MAKE THE APP FUNCTIONAL using JavaScript.
 

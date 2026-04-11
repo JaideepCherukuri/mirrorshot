@@ -33,6 +33,7 @@ const GENERATION_TIMEOUT_MS = parseInt(
   10,
 );
 const TASK_HEARTBEAT_MS = 15_000;
+const TASK_HEARTBEAT_IDLE_MS = 45_000;
 const TASK_RETENTION_MS = 30 * 60 * 1000;
 
 type TaskStatus = "pending" | "running" | "completed" | "error" | "cancelled";
@@ -51,6 +52,9 @@ interface GenerationTask {
   closeReason: string;
   cleanupTimer: NodeJS.Timeout | null;
   heartbeatTimer: NodeJS.Timeout | null;
+  messageSequence: number;
+  lastProgressAt: number;
+  lastHeartbeatAt: number;
 }
 
 const activeTasks = new Map<string, GenerationTask>();
@@ -62,16 +66,34 @@ function sendWsMessage(ws: WebSocket, msg: WsMessage) {
   }
 }
 
+function isHeartbeatMessage(msg: WsMessage) {
+  return (
+    msg.type === "status" &&
+    msg.value === "Task is still running in the background."
+  );
+}
+
 function broadcastTaskMessage(task: GenerationTask, msg: WsMessage) {
   if (task.status === "cancelled") {
     return;
   }
 
-  task.messages.push(msg);
-  task.updatedAt = Date.now();
+  const normalizedMsg: WsMessage = {
+    ...msg,
+    eventId: msg.eventId || `${task.id}-msg-${++task.messageSequence}`,
+  };
+  const now = Date.now();
+  task.messages.push(normalizedMsg);
+  task.updatedAt = now;
+
+  if (isHeartbeatMessage(normalizedMsg)) {
+    task.lastHeartbeatAt = now;
+  } else {
+    task.lastProgressAt = now;
+  }
 
   for (const subscriber of task.subscribers) {
-    sendWsMessage(subscriber, msg);
+    sendWsMessage(subscriber, normalizedMsg);
   }
 }
 
@@ -113,11 +135,20 @@ function startTaskHeartbeat(task: GenerationTask) {
       return;
     }
 
+    const now = Date.now();
+    if (now - task.lastProgressAt < TASK_HEARTBEAT_IDLE_MS) {
+      return;
+    }
+
+    if (now - task.lastHeartbeatAt < TASK_HEARTBEAT_IDLE_MS) {
+      return;
+    }
+
     const strategy = deriveGenerationStrategy(task.request);
     for (let variantIndex = 0; variantIndex < strategy.variantPlans.length; variantIndex++) {
       broadcastTaskMessage(task, {
         type: "status",
-        value: "Still working on your generation...",
+        value: "Task is still running in the background.",
         variantIndex,
       });
     }
@@ -456,6 +487,9 @@ function createTask(
     closeReason: "",
     cleanupTimer: null,
     heartbeatTimer: null,
+    messageSequence: 0,
+    lastProgressAt: now,
+    lastHeartbeatAt: 0,
   };
 
   activeTasks.set(taskId, task);

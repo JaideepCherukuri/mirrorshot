@@ -71,7 +71,7 @@ function App() {
     updateVariantStatus,
     resizeVariants,
     setVariantModels,
-    resetCommitGenerationState,
+    resumeCommitGenerationState,
     appendVariantHistoryMessage,
     startAgentEvent,
     appendAgentEventContent,
@@ -262,10 +262,26 @@ function App() {
     taskId: string,
     params?: Omit<GenerationRequest, "variantHistory">
   ) {
+    const pendingSession = loadPendingTaskSession();
+    const earliestRequestStartedAt = commit.variants.reduce<number | undefined>(
+      (earliest, variant) => {
+        if (variant.requestStartedAt === undefined) {
+          return earliest;
+        }
+        return earliest === undefined
+          ? variant.requestStartedAt
+          : Math.min(earliest, variant.requestStartedAt);
+      },
+      undefined
+    );
+    const resumedStartedAt =
+      pendingSession?.taskId === taskId
+        ? pendingSession.startedAt
+        : earliestRequestStartedAt;
+
     if (mode === "resume") {
-      resetCommitGenerationState(commit.hash);
+      resumeCommitGenerationState(commit.hash, resumedStartedAt);
       resetExecutionConsoles();
-      useActivityStore.getState().clearEvents();
     }
 
     setAppState(AppState.CODING);
@@ -273,7 +289,10 @@ function App() {
     savePendingTaskSession({
       taskId,
       commitHash: commit.hash,
-      startedAt: Date.now(),
+      startedAt:
+        resumedStartedAt ??
+        earliestRequestStartedAt ??
+        new Date(commit.dateCreated).getTime(),
     });
 
     lastThinkingEventIdRef.current = {};
@@ -353,10 +372,10 @@ function App() {
         onSetCode: (code, variantIndex) => {
           setCommitCode(commit.hash, variantIndex, code);
         },
-        onStatusUpdate: (line, variantIndex) => {
+        onStatusUpdate: (line, variantIndex, eventId) => {
           appendExecutionConsole(variantIndex, line);
           useActivityStore.getState().addEvent({
-            id: `status-${variantIndex}-${Date.now()}-${Math.random()}`,
+            id: eventId || `status-${variantIndex}-${line}`,
             type: "status",
             label: line,
             content: "",
@@ -365,7 +384,7 @@ function App() {
             isStreaming: false,
           });
         },
-        onVariantComplete: (variantIndex) => {
+        onVariantComplete: (variantIndex, eventId) => {
           updateVariantStatus(commit.hash, variantIndex, "complete");
           const thinkingId = activityThinkingIds[variantIndex];
           if (thinkingId) {
@@ -378,7 +397,7 @@ function App() {
             delete activityAssistantIds[variantIndex];
           }
           useActivityStore.getState().addEvent({
-            id: `vc-${variantIndex}-${Date.now()}`,
+            id: eventId || `vc-${variantIndex}`,
             type: "variantComplete",
             label: `Option ${variantIndex + 1} complete`,
             content: "",
@@ -418,7 +437,7 @@ function App() {
             }
           }
         },
-        onVariantError: (variantIndex, error) => {
+        onVariantError: (variantIndex, error, eventId) => {
           updateVariantStatus(commit.hash, variantIndex, "error", error);
           finishThinkingEvent(variantIndex, "error");
           finishAssistantEvent(variantIndex, "error");
@@ -434,7 +453,7 @@ function App() {
             delete activityAssistantIds[variantIndex];
           }
           useActivityStore.getState().addEvent({
-            id: `ve-${variantIndex}-${Date.now()}`,
+            id: eventId || `ve-${variantIndex}-${error.slice(0, 20)}`,
             type: "variantError",
             label: `Option ${variantIndex + 1} failed: ${error.slice(0, 80)}`,
             content: "",
@@ -606,7 +625,7 @@ function App() {
           }
 
           useActivityStore.getState().addEvent({
-            id: `resume-${Date.now()}`,
+            id: `resume-${interruptedTaskId}`,
             type: "status",
             label: "Connection interrupted. Resuming task...",
             content: "",

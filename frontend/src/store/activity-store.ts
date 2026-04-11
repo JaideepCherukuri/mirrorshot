@@ -45,7 +45,11 @@ export const useActivityStore = create<ActivityStore>()(
 
       addEvent: (event) =>
         set((state) => ({
-          events: [...state.events, event],
+          events: state.events.some((existing) => existing.id === event.id)
+            ? state.events.map((existing) =>
+                existing.id === event.id ? { ...existing, ...event } : existing
+              )
+            : [...state.events, event],
         })),
 
       appendContent: (id, content) =>

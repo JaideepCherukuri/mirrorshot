@@ -35,9 +35,17 @@ type WebSocketResponse = {
 interface CodeGenerationCallbacks {
   onChange: (chunk: string, variantIndex: number) => void;
   onSetCode: (code: string, variantIndex: number) => void;
-  onStatusUpdate: (status: string, variantIndex: number) => void;
-  onVariantComplete: (variantIndex: number) => void;
-  onVariantError: (variantIndex: number, error: string) => void;
+  onStatusUpdate: (
+    status: string,
+    variantIndex: number,
+    eventId?: string
+  ) => void;
+  onVariantComplete: (variantIndex: number, eventId?: string) => void;
+  onVariantError: (
+    variantIndex: number,
+    error: string,
+    eventId?: string
+  ) => void;
   onVariantCount: (count: number) => void;
   onVariantModels: (models: string[]) => void;
   onThinking: (content: string, variantIndex: number, eventId?: string) => void;
@@ -101,13 +109,21 @@ export function generateCode(
     if (response.type === "chunk") {
       callbacks.onChange(response.value || "", response.variantIndex);
     } else if (response.type === "status") {
-      callbacks.onStatusUpdate(response.value || "", response.variantIndex);
+      callbacks.onStatusUpdate(
+        response.value || "",
+        response.variantIndex,
+        response.eventId
+      );
     } else if (response.type === "setCode") {
       callbacks.onSetCode(response.value || "", response.variantIndex);
     } else if (response.type === "variantComplete") {
-      callbacks.onVariantComplete(response.variantIndex);
+      callbacks.onVariantComplete(response.variantIndex, response.eventId);
     } else if (response.type === "variantError") {
-      callbacks.onVariantError(response.variantIndex, response.value || "");
+      callbacks.onVariantError(
+        response.variantIndex,
+        response.value || "",
+        response.eventId
+      );
     } else if (response.type === "variantCount") {
       callbacks.onVariantCount(parseInt(response.value || "1"));
     } else if (response.type === "variantModels") {

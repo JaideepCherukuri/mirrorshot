@@ -57,6 +57,10 @@ interface ProjectStore {
   resizeVariants: (hash: CommitHash, count: number) => void;
   setVariantModels: (hash: CommitHash, models: string[]) => void;
   resetCommitGenerationState: (hash: CommitHash) => void;
+  resumeCommitGenerationState: (
+    hash: CommitHash,
+    requestStartedAt?: number
+  ) => void;
 
   startAgentEvent: (
     hash: CommitHash,
@@ -389,6 +393,42 @@ export const useProjectStore = create<ProjectStore>()(
         executionConsoles: {},
       };
     }),
+  resumeCommitGenerationState: (hash, requestStartedAt) =>
+    set((state) => {
+      const commit = state.commits[hash];
+      if (!commit) return state;
+
+      return {
+        commits: {
+          ...state.commits,
+          [hash]: {
+            ...commit,
+            variants: commit.variants.map((variant) => {
+              const isTerminal =
+                variant.status === "complete" || variant.status === "error";
+              const preservedStartedAt =
+                requestStartedAt !== undefined
+                  ? Math.min(
+                      variant.requestStartedAt ?? requestStartedAt,
+                      requestStartedAt,
+                    )
+                  : variant.requestStartedAt;
+
+              return {
+                ...variant,
+                requestStartedAt: preservedStartedAt,
+                completedAt: isTerminal ? variant.completedAt : undefined,
+                status: isTerminal
+                  ? variant.status
+                  : ("generating" as VariantStatus),
+                errorMessage:
+                  variant.status === "error" ? variant.errorMessage : undefined,
+              };
+            }),
+          },
+        },
+      };
+    }),
 
   startAgentEvent: (hash, numVariant, event) =>
     set((state) => {
@@ -481,10 +521,12 @@ export const useProjectStore = create<ProjectStore>()(
     set((state) => ({
       executionConsoles: {
         ...state.executionConsoles,
-        [variantIndex]: [
-          ...(state.executionConsoles[variantIndex] || []),
-          line,
-        ],
+        [variantIndex]:
+          state.executionConsoles[variantIndex]?.[
+            state.executionConsoles[variantIndex].length - 1
+          ] === line
+            ? state.executionConsoles[variantIndex]
+            : [...(state.executionConsoles[variantIndex] || []), line],
       },
     })),
   resetExecutionConsoles: () => set({ executionConsoles: {} }),

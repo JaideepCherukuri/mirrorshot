@@ -344,6 +344,16 @@ function App() {
     params?: Omit<GenerationRequest, "variantHistory">
   ) {
     const pendingSession = loadPendingTaskSession();
+    const existingCommitState = useProjectStore.getState().commits[commit.hash];
+    const preexistingAgentEventIds = new Set<string>();
+    for (const variant of existingCommitState?.variants || []) {
+      for (const event of variant.agentEvents || []) {
+        preexistingAgentEventIds.add(event.id);
+      }
+    }
+    const preexistingActivityEventIds = new Set(
+      useActivityStore.getState().events.map((event) => event.id)
+    );
     const earliestRequestStartedAt = commit.variants.reduce<number | undefined>(
       (earliest, variant) => {
         if (variant.requestStartedAt === undefined) {
@@ -435,6 +445,11 @@ function App() {
     const activityThinkingIds: Record<number, string> = {};
     const activityAssistantIds: Record<number, string> = {};
 
+    const hadAgentEventBeforeResume = (eventId: string) =>
+      mode === "resume" && preexistingAgentEventIds.has(eventId);
+    const hadActivityEventBeforeResume = (eventId: string) =>
+      mode === "resume" && preexistingActivityEventIds.has(eventId);
+
     generateCode(
       wsRef,
       mode === "start" && params
@@ -454,15 +469,18 @@ function App() {
         onSetCode: (code, variantIndex) => {
           setCommitCode(commit.hash, variantIndex, code);
         },
-        onStatusUpdate: (line, variantIndex, eventId) => {
+        onStatusUpdate: (line, variantIndex, eventId, replay) => {
           const isHeartbeatLine =
             line === "Task is still running in the background.";
           if (isHeartbeatLine) {
             return;
           }
-          appendExecutionConsole(variantIndex, line);
+          const activityEventId = eventId || `status-${variantIndex}-${line}`;
+          if (!(replay && hadActivityEventBeforeResume(activityEventId))) {
+            appendExecutionConsole(variantIndex, line);
+          }
           useActivityStore.getState().addEvent({
-            id: eventId || `status-${variantIndex}-${line}`,
+            id: activityEventId,
             type: "status",
             label: line,
             content: "",
@@ -471,7 +489,7 @@ function App() {
             isStreaming: false,
           });
         },
-        onVariantComplete: (variantIndex, eventId) => {
+        onVariantComplete: (variantIndex, eventId, replay) => {
           updateVariantStatus(commit.hash, variantIndex, "complete");
           const liveCommit = useProjectStore.getState().commits[commit.hash];
           const selectedIndex = liveCommit?.selectedVariantIndex ?? 0;
@@ -489,8 +507,9 @@ function App() {
             useActivityStore.getState().finishEvent(assistantId);
             delete activityAssistantIds[variantIndex];
           }
+          const activityEventId = eventId || `vc-${variantIndex}`;
           useActivityStore.getState().addEvent({
-            id: eventId || `vc-${variantIndex}`,
+            id: activityEventId,
             type: "variantComplete",
             label: `Option ${variantIndex + 1} complete`,
             content: "",
@@ -498,7 +517,9 @@ function App() {
             createdAt: Date.now(),
             isStreaming: false,
           });
-          toast.success(`Option ${variantIndex + 1} is ready`);
+          if (!(replay && hadActivityEventBeforeResume(activityEventId))) {
+            toast.success(`Option ${variantIndex + 1} is ready`);
+          }
           const currentCode =
             useProjectStore.getState().commits[commit.hash]?.variants[variantIndex]
               ?.code || "";
@@ -531,7 +552,7 @@ function App() {
             }
           }
         },
-        onVariantError: (variantIndex, error, eventId) => {
+        onVariantError: (variantIndex, error, eventId, replay) => {
           updateVariantStatus(commit.hash, variantIndex, "error", error);
           finishThinkingEvent(variantIndex, "error");
           finishAssistantEvent(variantIndex, "error");
@@ -546,15 +567,18 @@ function App() {
             useActivityStore.getState().finishEvent(assistantId);
             delete activityAssistantIds[variantIndex];
           }
-          useActivityStore.getState().addEvent({
-            id: eventId || `ve-${variantIndex}-${error.slice(0, 20)}`,
-            type: "variantError",
-            label: `Option ${variantIndex + 1} failed: ${error.slice(0, 80)}`,
-            content: "",
-            variantIndex,
-            createdAt: Date.now(),
-            isStreaming: false,
-          });
+          const activityEventId = eventId || `ve-${variantIndex}-${error.slice(0, 20)}`;
+          if (!(replay && hadActivityEventBeforeResume(activityEventId))) {
+            useActivityStore.getState().addEvent({
+              id: activityEventId,
+              type: "variantError",
+              label: `Option ${variantIndex + 1} failed: ${error.slice(0, 80)}`,
+              content: "",
+              variantIndex,
+              createdAt: Date.now(),
+              isStreaming: false,
+            });
+          }
         },
         onVariantCount: (count) => {
           resizeVariants(commit.hash, count);
@@ -562,7 +586,7 @@ function App() {
         onVariantModels: (models) => {
           setVariantModels(commit.hash, models);
         },
-        onThinking: (content, variantIndex, eventId) => {
+        onThinking: (content, variantIndex, eventId, replay) => {
           if (!eventId) return;
           lastThinkingEventIdRef.current[variantIndex] = eventId;
           startAgentEvent(commit.hash, variantIndex, {
@@ -571,31 +595,37 @@ function App() {
             status: "running",
             startedAt: Date.now(),
           });
-          appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+          if (!(replay && hadAgentEventBeforeResume(eventId))) {
+            appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+          }
           const existingId = activityThinkingIds[variantIndex];
           if (
             existingId &&
             existingId === `activity-think-${variantIndex}-${eventId}`
           ) {
-            useActivityStore.getState().appendContent(existingId, content);
+            if (!(replay && hadActivityEventBeforeResume(existingId))) {
+              useActivityStore.getState().appendContent(existingId, content);
+            }
           } else {
             if (existingId) {
               useActivityStore.getState().finishEvent(existingId);
             }
             const actId = `activity-think-${variantIndex}-${eventId}`;
             activityThinkingIds[variantIndex] = actId;
-            useActivityStore.getState().addEvent({
-              id: actId,
-              type: "thinking",
-              label: "Thinking...",
-              content,
-              variantIndex,
-              createdAt: Date.now(),
-              isStreaming: true,
-            });
+            if (!(replay && hadActivityEventBeforeResume(actId))) {
+              useActivityStore.getState().addEvent({
+                id: actId,
+                type: "thinking",
+                label: "Thinking...",
+                content,
+                variantIndex,
+                createdAt: Date.now(),
+                isStreaming: !replay,
+              });
+            }
           }
         },
-        onAssistant: (content, variantIndex, eventId) => {
+        onAssistant: (content, variantIndex, eventId, replay) => {
           if (!eventId) return;
           lastAssistantEventIdRef.current[variantIndex] = eventId;
           startAgentEvent(commit.hash, variantIndex, {
@@ -604,31 +634,37 @@ function App() {
             status: "running",
             startedAt: Date.now(),
           });
-          appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+          if (!(replay && hadAgentEventBeforeResume(eventId))) {
+            appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+          }
           const existingId = activityAssistantIds[variantIndex];
           if (
             existingId &&
             existingId === `activity-asst-${variantIndex}-${eventId}`
           ) {
-            useActivityStore.getState().appendContent(existingId, content);
+            if (!(replay && hadActivityEventBeforeResume(existingId))) {
+              useActivityStore.getState().appendContent(existingId, content);
+            }
           } else {
             if (existingId) {
               useActivityStore.getState().finishEvent(existingId);
             }
             const actId = `activity-asst-${variantIndex}-${eventId}`;
             activityAssistantIds[variantIndex] = actId;
-            useActivityStore.getState().addEvent({
-              id: actId,
-              type: "assistant",
-              label: "Assistant",
-              content,
-              variantIndex,
-              createdAt: Date.now(),
-              isStreaming: true,
-            });
+            if (!(replay && hadActivityEventBeforeResume(actId))) {
+              useActivityStore.getState().addEvent({
+                id: actId,
+                type: "assistant",
+                label: "Assistant",
+                content,
+                variantIndex,
+                createdAt: Date.now(),
+                isStreaming: !replay,
+              });
+            }
           }
         },
-        onToolStart: (data, variantIndex, eventId) => {
+        onToolStart: (data, variantIndex, eventId, replay) => {
           if (!eventId) return;
           const lastThinking = lastThinkingEventIdRef.current[variantIndex];
           if (lastThinking && lastThinking !== eventId) {
@@ -659,31 +695,38 @@ function App() {
             useActivityStore.getState().finishEvent(assistantId);
             delete activityAssistantIds[variantIndex];
           }
-          useActivityStore.getState().addEvent({
-            id: `activity-tool-${variantIndex}-${eventId}`,
-            type: "toolStart",
-            label: data?.name ? `Running ${data.name}` : "Running tool",
-            content: "",
-            variantIndex,
-            createdAt: Date.now(),
-            isStreaming: true,
-          });
-        },
-        onToolProgress: (data, variantIndex, eventId) => {
-          if (!eventId || !data?.message) return;
-          appendAgentEventContent(
-            commit.hash,
-            variantIndex,
-            eventId,
-            `${data.message}\n`
-          );
           const actToolId = `activity-tool-${variantIndex}-${eventId}`;
-          useActivityStore.getState().appendContent(
-            actToolId,
-            `${data.message}\n`
-          );
+          if (!(replay && hadActivityEventBeforeResume(actToolId))) {
+            useActivityStore.getState().addEvent({
+              id: actToolId,
+              type: "toolStart",
+              label: data?.name ? `Running ${data.name}` : "Running tool",
+              content: "",
+              variantIndex,
+              createdAt: Date.now(),
+              isStreaming: !replay,
+            });
+          }
         },
-        onToolResult: (data, variantIndex, eventId) => {
+        onToolProgress: (data, variantIndex, eventId, replay) => {
+          if (!eventId || !data?.message) return;
+          if (!(replay && hadAgentEventBeforeResume(eventId))) {
+            appendAgentEventContent(
+              commit.hash,
+              variantIndex,
+              eventId,
+              `${data.message}\n`
+            );
+          }
+          const actToolId = `activity-tool-${variantIndex}-${eventId}`;
+          if (!(replay && hadActivityEventBeforeResume(actToolId))) {
+            useActivityStore.getState().appendContent(
+              actToolId,
+              `${data.message}\n`
+            );
+          }
+        },
+        onToolResult: (data, variantIndex, eventId, replay) => {
           if (!eventId) return;
           finishAgentEvent(commit.hash, variantIndex, eventId, {
             status: data?.ok === false ? "error" : "complete",
@@ -695,10 +738,12 @@ function App() {
           }
           const actToolId = `activity-tool-${variantIndex}-${eventId}`;
           const isError = data?.ok === false;
-          useActivityStore.getState().finishEvent(actToolId, {
-            type: isError ? "toolError" : "toolComplete",
-            label: isError ? "Tool failed" : "Tool completed",
-          });
+          if (!(replay && hadActivityEventBeforeResume(actToolId))) {
+            useActivityStore.getState().finishEvent(actToolId, {
+              type: isError ? "toolError" : "toolComplete",
+              label: isError ? "Tool failed" : "Tool completed",
+            });
+          }
         },
         onCancel: (reason, errorMessage) => {
           clearActiveTask();

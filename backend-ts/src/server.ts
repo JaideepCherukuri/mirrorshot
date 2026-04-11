@@ -263,7 +263,7 @@ function attachSubscriber(task: GenerationTask, ws: WebSocket) {
   socketTaskIds.set(ws, task.id);
 
   for (const msg of task.messages) {
-    sendWsMessage(ws, msg);
+    sendWsMessage(ws, { ...msg, replay: true });
   }
 
   if (task.status === "completed" || task.status === "error" || task.status === "cancelled") {
@@ -287,7 +287,7 @@ function attachPersistedTaskSubscriber(
         continue;
       }
       seenEventIds.add(eventId);
-      sendWsMessage(ws, message);
+      sendWsMessage(ws, { ...message, replay: true });
     }
   };
 

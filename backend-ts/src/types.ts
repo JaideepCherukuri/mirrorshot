@@ -75,6 +75,7 @@ export interface WsMessage {
   data?: unknown;
   eventId?: string;
   variantIndex: number;
+  replay?: boolean;
 }
 
 // Agent file state

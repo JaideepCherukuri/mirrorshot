@@ -31,6 +31,7 @@ type WebSocketResponse = {
   data?: any;
   eventId?: string;
   variantIndex: number;
+  replay?: boolean;
 };
 
 interface CodeGenerationCallbacks {
@@ -39,21 +40,52 @@ interface CodeGenerationCallbacks {
   onStatusUpdate: (
     status: string,
     variantIndex: number,
-    eventId?: string
+    eventId?: string,
+    replay?: boolean
   ) => void;
-  onVariantComplete: (variantIndex: number, eventId?: string) => void;
+  onVariantComplete: (
+    variantIndex: number,
+    eventId?: string,
+    replay?: boolean
+  ) => void;
   onVariantError: (
     variantIndex: number,
     error: string,
-    eventId?: string
+    eventId?: string,
+    replay?: boolean
   ) => void;
   onVariantCount: (count: number) => void;
   onVariantModels: (models: string[]) => void;
-  onThinking: (content: string, variantIndex: number, eventId?: string) => void;
-  onAssistant: (content: string, variantIndex: number, eventId?: string) => void;
-  onToolStart: (data: any, variantIndex: number, eventId?: string) => void;
-  onToolProgress: (data: any, variantIndex: number, eventId?: string) => void;
-  onToolResult: (data: any, variantIndex: number, eventId?: string) => void;
+  onThinking: (
+    content: string,
+    variantIndex: number,
+    eventId?: string,
+    replay?: boolean
+  ) => void;
+  onAssistant: (
+    content: string,
+    variantIndex: number,
+    eventId?: string,
+    replay?: boolean
+  ) => void;
+  onToolStart: (
+    data: any,
+    variantIndex: number,
+    eventId?: string,
+    replay?: boolean
+  ) => void;
+  onToolProgress: (
+    data: any,
+    variantIndex: number,
+    eventId?: string,
+    replay?: boolean
+  ) => void;
+  onToolResult: (
+    data: any,
+    variantIndex: number,
+    eventId?: string,
+    replay?: boolean
+  ) => void;
   onCancel: (
     reason: "user_cancelled" | "request_failed" | "connection_error",
     errorMessage?: string
@@ -114,32 +146,63 @@ export function generateCode(
       callbacks.onStatusUpdate(
         response.value || "",
         response.variantIndex,
-        response.eventId
+        response.eventId,
+        response.replay
       );
     } else if (response.type === "setCode") {
       callbacks.onSetCode(response.value || "", response.variantIndex);
     } else if (response.type === "variantComplete") {
-      callbacks.onVariantComplete(response.variantIndex, response.eventId);
+      callbacks.onVariantComplete(
+        response.variantIndex,
+        response.eventId,
+        response.replay
+      );
     } else if (response.type === "variantError") {
       callbacks.onVariantError(
         response.variantIndex,
         response.value || "",
-        response.eventId
+        response.eventId,
+        response.replay
       );
     } else if (response.type === "variantCount") {
       callbacks.onVariantCount(parseInt(response.value || "1"));
     } else if (response.type === "variantModels") {
       callbacks.onVariantModels(response.data?.models || []);
     } else if (response.type === "thinking") {
-      callbacks.onThinking(response.value || "", response.variantIndex, response.eventId);
+      callbacks.onThinking(
+        response.value || "",
+        response.variantIndex,
+        response.eventId,
+        response.replay
+      );
     } else if (response.type === "assistant") {
-      callbacks.onAssistant(response.value || "", response.variantIndex, response.eventId);
+      callbacks.onAssistant(
+        response.value || "",
+        response.variantIndex,
+        response.eventId,
+        response.replay
+      );
     } else if (response.type === "toolStart") {
-      callbacks.onToolStart(response.data, response.variantIndex, response.eventId);
+      callbacks.onToolStart(
+        response.data,
+        response.variantIndex,
+        response.eventId,
+        response.replay
+      );
     } else if (response.type === "toolProgress") {
-      callbacks.onToolProgress(response.data, response.variantIndex, response.eventId);
+      callbacks.onToolProgress(
+        response.data,
+        response.variantIndex,
+        response.eventId,
+        response.replay
+      );
     } else if (response.type === "toolResult") {
-      callbacks.onToolResult(response.data, response.variantIndex, response.eventId);
+      callbacks.onToolResult(
+        response.data,
+        response.variantIndex,
+        response.eventId,
+        response.replay
+      );
     } else if (response.type === "error") {
       console.error("Error generating code", response.value);
       toast.error(response.value || ERROR_MESSAGE);

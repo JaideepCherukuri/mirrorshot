@@ -15,6 +15,53 @@ const CHARS_PER_TOKEN = 4;
 const MAX_OUTPUT_TOKENS = 32768;
 const MAX_STEP_COUNT = 3;
 
+export function extractGeneratedHtml(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return "";
+  }
+
+  const fileMatch = trimmed.match(
+    /<file\s+path="[^"]+">\s*([\s\S]*?)\s*<\/file>/i,
+  );
+  if (fileMatch?.[1]) {
+    return extractGeneratedHtml(fileMatch[1]);
+  }
+
+  const withoutFences = trimmed
+    .replace(/^```(?:html?)?\s*\n?/i, "")
+    .replace(/\n?```\s*$/i, "")
+    .trim();
+
+  const doctypeHtmlMatch = withoutFences.match(
+    /(<!doctype\s+html[^>]*>[\s\S]*?<html[\s\S]*?<\/html>)/i,
+  );
+  if (doctypeHtmlMatch?.[1]) {
+    return doctypeHtmlMatch[1].trim();
+  }
+
+  const htmlMatch = withoutFences.match(/(<html[\s\S]*?<\/html>)/i);
+  if (htmlMatch?.[1]) {
+    return htmlMatch[1].trim();
+  }
+
+  const htmlStartMatch = withoutFences.match(/<html[^>]*>/i);
+  if (htmlStartMatch) {
+    const startIndex = withoutFences.lastIndexOf(htmlStartMatch[0]);
+    const endIndex = withoutFences.indexOf("</html>", startIndex);
+    if (startIndex !== -1 && endIndex !== -1) {
+      return withoutFences
+        .slice(startIndex, endIndex + "</html>".length)
+        .trim();
+    }
+    if (startIndex !== -1) {
+      return withoutFences.slice(startIndex).trim();
+    }
+  }
+
+  return withoutFences;
+}
+
 function summarizeDataUrl(url: string) {
   const match = url.match(/^data:([^;]+);base64,(.+)$/);
   const base64 = match?.[2] || "";
@@ -328,6 +375,7 @@ export async function runAgent(
   const systemPrompt = SYSTEM_PROMPT;
   let totalUsage: TokenUsage = { input: 0, output: 0, reasoning: 0, total: 0 };
   let eventCounter = 0;
+  let latestAssistantText = "";
 
   const nextEventId = (prefix: string) =>
     `${prefix}-${callbacks.variantIndex}-${++eventCounter}`;
@@ -464,6 +512,9 @@ export async function runAgent(
       const finalUsage = await result.usage;
       const finalFinishReason = await result.finishReason;
       const finalResponse = await result.response;
+      if (assistantText.trim()) {
+        latestAssistantText = assistantText;
+      }
 
       // Log token usage
       if (finalUsage) {
@@ -517,6 +568,10 @@ export async function runAgent(
 
       throw error;
     }
+  }
+
+  if (!fileState.content && latestAssistantText) {
+    fileState.content = extractGeneratedHtml(latestAssistantText);
   }
 
   // Send final code

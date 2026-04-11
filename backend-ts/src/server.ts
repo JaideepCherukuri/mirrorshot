@@ -384,6 +384,17 @@ function appendAttemptGuidance(
   };
 }
 
+function applyAttemptControls(
+  request: GenerationRequest,
+  imageGenerationEnabled: boolean,
+): GenerationRequest {
+  return {
+    ...request,
+    isImageGenerationEnabled:
+      request.isImageGenerationEnabled && imageGenerationEnabled,
+  };
+}
+
 function buildIncompleteOutputPrompt() {
   return [
     "The previous attempt was incomplete and could not be accepted.",
@@ -482,7 +493,10 @@ async function handleGeneration(
 
     for (let attemptIndex = 0; attemptIndex < variantPlan.attempts.length; attemptIndex++) {
       const attempt = variantPlan.attempts[attemptIndex];
-      const attemptRequest = appendAttemptGuidance(request, feedbackInstruction);
+      const attemptRequest = applyAttemptControls(
+        appendAttemptGuidance(request, feedbackInstruction),
+        attempt.imageGenerationEnabled,
+      );
 
       try {
         if (attemptIndex > 0) {

@@ -10,6 +10,7 @@ export interface VariantAttemptPlan extends ModelVariant {
   maxToolTurns: number;
   maxStepCount: number;
   maxOutputTokens: number;
+  imageGenerationEnabled: boolean;
 }
 
 export interface VariantExecutionPlan {
@@ -34,6 +35,7 @@ function cloneModel(
     maxToolTurns: 8,
     maxStepCount: 4,
     maxOutputTokens: 32768,
+    imageGenerationEnabled: true,
     ...overrides,
   };
 }
@@ -85,6 +87,7 @@ export function deriveGenerationStrategy(
               maxToolTurns: 4,
               maxStepCount: 2,
               maxOutputTokens: 24576,
+              imageGenerationEnabled: false,
             }),
             cloneModel(PRO, {
               displayName: `${PRO.displayName} Recovery`,
@@ -104,6 +107,7 @@ export function deriveGenerationStrategy(
               maxToolTurns: 6,
               maxStepCount: 3,
               maxOutputTokens: 28672,
+              imageGenerationEnabled: false,
             }),
             cloneModel(PRO, {
               displayName: `${PRO.displayName} Recovery`,

@@ -116,8 +116,19 @@ function Variants() {
       <div className="grid grid-cols-2 gap-2">
         {variants.map((variant, index) => {
           let statusColor = "bg-gray-300 dark:bg-gray-600";
+          let statusLabel = "Queued";
           if (variant.status === "complete") statusColor = "bg-green-500";
-          else if (variant.status === "error" || variant.status === "cancelled") statusColor = "bg-red-500";
+          else if (variant.status === "error") statusColor = "bg-red-500";
+          else if (variant.status === "cancelled") statusColor = "bg-amber-500";
+          else if (variant.status === "generating" && variant.code.trim().length > 0)
+            statusColor = "bg-sky-500";
+
+          if (variant.status === "complete") statusLabel = "Ready";
+          else if (variant.status === "error") statusLabel = "Failed";
+          else if (variant.status === "cancelled") statusLabel = "Stopped";
+          else if (variant.status === "generating" && variant.code.trim().length > 0)
+            statusLabel = "Preview";
+          else if (variant.status === "generating") statusLabel = "Working";
 
           return (
             <div
@@ -144,16 +155,19 @@ function Variants() {
                     </span>
                   )}
                 </span>
-                {variant.status === "generating" && (
-                  <div
-                    className="ml-auto shrink-0 inline-flex items-center"
-                    role="status"
-                    aria-live="polite"
-                    aria-label="Working"
-                  >
-                    <WorkingPulse />
-                  </div>
-                )}
+                <div className="ml-auto shrink-0 inline-flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+                  <span>{statusLabel}</span>
+                  {variant.status === "generating" && (
+                    <div
+                      className="inline-flex items-center"
+                      role="status"
+                      aria-live="polite"
+                      aria-label={statusLabel}
+                    >
+                      <WorkingPulse />
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           );

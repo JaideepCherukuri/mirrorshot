@@ -21,6 +21,7 @@ interface SidebarProps {
   doUpdate: (instruction: string) => void;
   regenerate: () => void;
   cancelCodeGeneration: () => void;
+  stopRemainingGenerations: () => void;
   onOpenVersions: () => void;
 }
 
@@ -70,6 +71,7 @@ function Sidebar({
   doUpdate,
   regenerate,
   cancelCodeGeneration,
+  stopRemainingGenerations,
   onOpenVersions,
 }: SidebarProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -144,7 +146,13 @@ function Sidebar({
     [updateImages, setUpdateImages]
   );
 
-  const { head, commits, latestCommitHash, setHead } = useProjectStore();
+  const {
+    head,
+    commits,
+    latestCommitHash,
+    setHead,
+    updateSelectedVariantIndex,
+  } = useProjectStore();
 
   const currentCommit = head ? commits[head] : null;
   const latestChangeSummary = summarizeLatestChange(currentCommit);
@@ -160,8 +168,24 @@ function Sidebar({
   const selectedVariantIndex = currentCommit?.selectedVariantIndex ?? 0;
   const selectedVariant = currentCommit?.variants[selectedVariantIndex];
   const selectedVariantEvents = selectedVariant?.agentEvents ?? [];
+  const completedVariantIndices =
+    currentCommit?.variants.flatMap((variant, index) =>
+      variant.status === "complete" ? [index] : []
+    ) ?? [];
+  const previewVariantIndices =
+    currentCommit?.variants.flatMap((variant, index) =>
+      variant.status === "generating" && variant.code.trim().length > 0
+        ? [index]
+        : []
+    ) ?? [];
+  const otherCompletedVariantIndex = completedVariantIndices.find(
+    (index) => index !== selectedVariantIndex
+  );
+  const hasCompletedVariant = completedVariantIndices.length > 0;
+  const hasPreviewVariant = previewVariantIndices.length > 0;
   const showWorkingIndicator =
     appState === AppState.CODING &&
+    !hasCompletedVariant &&
     selectedVariantEvents.length === 0 &&
     head === latestCommitHash;
   const requestStartMs =
@@ -205,6 +229,9 @@ function Sidebar({
     head &&
     commits[head] &&
     commits[head].variants[commits[head].selectedVariantIndex].errorMessage;
+  const selectedVariantHasPreview =
+    selectedVariant?.status === "generating" &&
+    Boolean(selectedVariant.code.trim().length > 0);
 
   // Auto-resize textarea to fit content
   const autoResize = useCallback(() => {
@@ -362,6 +389,57 @@ function Sidebar({
           </div>
         )}
 
+        {appState === AppState.CODING && hasCompletedVariant && (
+          <div className="mb-3 rounded-xl border border-emerald-200/60 bg-emerald-50/70 dark:border-emerald-800/50 dark:bg-emerald-900/15 px-3 py-3 text-sm text-emerald-900 dark:text-emerald-100 backdrop-blur-sm">
+            <div className="font-medium">
+              {selectedVariant?.status === "complete"
+                ? `Option ${selectedVariantIndex + 1} is ready.`
+                : `Option ${(otherCompletedVariantIndex ?? completedVariantIndices[0]) + 1} is ready while other variants are still running.`}
+            </div>
+            <div className="mt-1 text-xs text-emerald-800/80 dark:text-emerald-200/80">
+              Stop the remaining generations to continue iterating from a finished option.
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {otherCompletedVariantIndex !== undefined &&
+                selectedVariant?.status !== "complete" &&
+                head && (
+                  <button
+                    onClick={() =>
+                      updateSelectedVariantIndex(head, otherCompletedVariantIndex)
+                    }
+                    className="rounded-xl border border-emerald-300/70 bg-white/80 px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-white dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-950/50"
+                  >
+                    View option {otherCompletedVariantIndex + 1}
+                  </button>
+                )}
+              <button
+                onClick={stopRemainingGenerations}
+                className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
+              >
+                Stop remaining generations
+              </button>
+            </div>
+          </div>
+        )}
+
+        {appState === AppState.CODING &&
+          !hasCompletedVariant &&
+          selectedVariantHasPreview && (
+            <div className="mb-3 rounded-xl border border-sky-200/60 bg-sky-50/70 dark:border-sky-800/50 dark:bg-sky-900/15 px-3 py-3 text-sm text-sky-900 dark:text-sky-100 backdrop-blur-sm">
+              <div className="font-medium">
+                Option {selectedVariantIndex + 1} preview is available.
+              </div>
+              <div className="mt-1 text-xs text-sky-800/80 dark:text-sky-200/80">
+                The agent is still validating or refining this option, so it may still change before completion.
+              </div>
+              {hasPreviewVariant && (
+                <div className="mt-2 text-xs text-sky-800/70 dark:text-sky-200/70">
+                  Other options may also be building previews in parallel.
+                </div>
+              )}
+            </div>
+          )}
+
         {currentCommit?.type === "ai_create" &&
           appState === AppState.CODING &&
           head === latestCommitHash &&
@@ -427,7 +505,9 @@ function Sidebar({
         {appState === AppState.CODING && <ActivityFeed />}
 
         {/* Show cancel button when coding */}
-        {appState === AppState.CODING && !isSelectedVariantComplete && (
+        {appState === AppState.CODING &&
+          !hasCompletedVariant &&
+          !isSelectedVariantComplete && (
           <div className="flex w-full mt-2">
             <Button
               onClick={cancelCodeGeneration}
@@ -473,7 +553,7 @@ function Sidebar({
       </div>
 
       {/* Pinned bottom: prompt box + option selector */}
-      {(appState === AppState.CODE_READY || isSelectedVariantComplete) &&
+        {appState === AppState.CODE_READY &&
         !isSelectedVariantError && (
           <div
             className="shrink-0 border-t border-white/10 dark:border-white/5 bg-white/30 dark:bg-[#131b2b]/30 backdrop-blur-lg px-4 py-4"

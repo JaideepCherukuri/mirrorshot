@@ -73,6 +73,7 @@ function App() {
     setVariantModels,
     resumeCommitGenerationState,
     appendVariantHistoryMessage,
+    updateSelectedVariantIndex,
     startAgentEvent,
     appendAgentEventContent,
     finishAgentEvent,
@@ -178,6 +179,29 @@ function App() {
     }
   };
 
+  const preserveCompletedCommit = (commitHash: string) => {
+    const latestCommit = useProjectStore.getState().commits[commitHash];
+    if (!latestCommit) {
+      return false;
+    }
+
+    const hasCompletedVariant = latestCommit.variants.some(
+      (variant) => variant.status === "complete"
+    );
+    if (!hasCompletedVariant) {
+      return false;
+    }
+
+    latestCommit.variants.forEach((variant, variantIndex) => {
+      if (variant.status === "generating") {
+        updateVariantStatus(commitHash, variantIndex, "cancelled");
+      }
+    });
+
+    setAppState(AppState.CODE_READY);
+    return true;
+  };
+
   // Functions
   const reset = () => {
     clearActiveTask();
@@ -233,6 +257,10 @@ function App() {
       );
     }
     wsRef.current?.close?.(USER_CLOSE_WEB_SOCKET_CODE);
+  };
+
+  const stopRemainingGenerations = () => {
+    cancelCodeGeneration();
   };
 
   // Used for user-initiated cancellation and failed edit rollbacks
@@ -391,6 +419,12 @@ function App() {
         },
         onVariantComplete: (variantIndex, eventId) => {
           updateVariantStatus(commit.hash, variantIndex, "complete");
+          const liveCommit = useProjectStore.getState().commits[commit.hash];
+          const selectedIndex = liveCommit?.selectedVariantIndex ?? 0;
+          const selectedStatus = liveCommit?.variants[selectedIndex]?.status;
+          if (selectedStatus !== "complete") {
+            updateSelectedVariantIndex(commit.hash, variantIndex);
+          }
           const thinkingId = activityThinkingIds[variantIndex];
           if (thinkingId) {
             useActivityStore.getState().finishEvent(thinkingId);
@@ -410,6 +444,7 @@ function App() {
             createdAt: Date.now(),
             isStreaming: false,
           });
+          toast.success(`Option ${variantIndex + 1} is ready`);
           const currentCode =
             useProjectStore.getState().commits[commit.hash]?.variants[variantIndex]
               ?.code || "";
@@ -614,6 +649,13 @@ function App() {
         onCancel: (reason, errorMessage) => {
           clearActiveTask();
           finishInFlightEvents(reason === "request_failed" ? "error" : "complete");
+
+          if (
+            (reason === "user_cancelled" || reason === "request_failed") &&
+            preserveCompletedCommit(commit.hash)
+          ) {
+            return;
+          }
 
           if (reason === "request_failed" && commit.type === "ai_create") {
             const latestCreateCommit =
@@ -1066,6 +1108,7 @@ function App() {
                     doUpdate={doUpdate}
                     regenerate={regenerate}
                     cancelCodeGeneration={cancelCodeGeneration}
+                    stopRemainingGenerations={stopRemainingGenerations}
                     onOpenVersions={() => {
                       setIsHistoryOpen(true);
                       setMobilePane("chat");

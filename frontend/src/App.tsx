@@ -909,26 +909,18 @@ function App() {
   // Show login dialog if not authenticated
   if (authLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#f5f5f5] dark:bg-[#0d1424]">
+      <div className="flex h-[100svh] items-center justify-center bg-[#f5f5f5] dark:bg-[#0d1424]">
         <div className="text-gray-400 dark:text-gray-500 text-sm font-sans">Loading...</div>
       </div>
     );
   }
 
   return (
-    <div
-      className={`dark:text-[#f4f6ff] text-[#222222] mirrorfast-bg glass-root w-full max-w-full font-sans ${
-        appState === AppState.CODING || appState === AppState.CODE_READY
-          ? "flex h-dvh flex-col overflow-hidden lg:block lg:h-screen"
-          : "min-h-dvh overflow-x-hidden"
-      }`}
-    >
+    <div className="dark:text-[#f4f6ff] text-[#222222] mirrorfast-bg glass-root flex h-[100svh] min-h-[100svh] w-full min-w-0 flex-col overflow-hidden font-sans lg:h-screen lg:flex-row">
       <LoginDialog open={!isLoggedIn} />
 
       {/* Icon strip - always visible */}
-      <div
-        className="sticky top-0 z-50 lg:fixed lg:inset-y-0 lg:z-50 lg:flex lg:w-16 lg:flex-col"
-      >
+      <div className="z-50 shrink-0 lg:flex lg:h-full lg:w-16 lg:flex-col">
         <IconStrip
           isHistoryOpen={isHistoryOpen}
           isEditorOpen={!isHistoryOpen && !isSettingsOpen}
@@ -993,33 +985,38 @@ function App() {
         </div>
       )}
 
-      {/* Content panel - shows sidebar, history, or editor */}
-      {showContentPanel && !isSettingsOpen && (
-        <div
-          className={`border-b border-white/10 dark:border-white/5 bg-white/80 dark:bg-[#1b2435]/80 backdrop-blur-xl dark:text-[#f4f6ff] lg:fixed lg:inset-y-0 lg:left-16 lg:z-40 lg:flex lg:w-[calc(28rem-4rem)] lg:flex-col lg:border-b-0 lg:border-r lg:border-white/10 lg:dark:border-white/5 shadow-[0_8px_20px_-2px_#1d21291a,0_32px_48px_-12px_#1d21291f] ${
-            showMobileChatPane ? "flex flex-col flex-1 min-h-0 overflow-y-auto" : "hidden lg:flex"
-          }`}
-        >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+        {/* Content panel - shows sidebar, history, or editor */}
+        {showContentPanel && !isSettingsOpen && (
+          <aside
+            className={`border-b border-white/10 dark:border-white/5 bg-white/80 dark:bg-[#1b2435]/80 backdrop-blur-xl dark:text-[#f4f6ff] shadow-[0_8px_20px_-2px_#1d21291a,0_32px_48px_-12px_#1d21291f] ${
+              showMobileChatPane
+                ? "flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-[27rem] lg:basis-[27rem] lg:border-b-0 lg:border-r"
+                : "hidden lg:flex lg:min-h-0 lg:w-[27rem] lg:shrink-0 lg:flex-col lg:border-r"
+            } lg:border-white/10 lg:dark:border-white/5`}
+          >
             {isHistoryOpen ? (
-              <div className="flex-1 overflow-y-auto eigent-scrollbar px-4">
-                <div className="mt-3">
-                  <div className="flex items-center justify-between mb-3 px-1">
-                    <h2 className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">Versions</h2>
-                    <button
-                      onClick={() => setIsHistoryOpen(false)}
-                      className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-[#e8ecff] transition-colors"
-                    >
-                      <LuChevronLeft className="w-3.5 h-3.5" />
-                      Back to editor
-                    </button>
-                  </div>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 dark:border-white/5">
+                  <h2 className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                    Versions
+                  </h2>
+                  <button
+                    onClick={() => setIsHistoryOpen(false)}
+                    className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-[#e8ecff]"
+                  >
+                    <LuChevronLeft className="h-3.5 w-3.5" />
+                    Back to editor
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 eigent-scrollbar">
                   <HistoryDisplay />
                 </div>
               </div>
             ) : (
               <>
                 {IS_RUNNING_ON_CLOUD && !settings.openAiApiKey && (
-                  <div className="px-6 mt-4">
+                  <div className="mt-4 px-6">
                     <OnboardingNote />
                   </div>
                 )}
@@ -1039,49 +1036,48 @@ function App() {
                 )}
               </>
             )}
-        </div>
-      )}
-
-      <main
-        className={`${
-          isSettingsOpen
-            ? "flex flex-1 min-h-0 min-w-0 flex-col lg:h-full lg:pl-16"
-            : showContentPanel
-              ? "flex flex-1 min-h-0 min-w-0 flex-col lg:h-full lg:pl-[28rem]"
-              : "min-w-0 lg:pl-16"
-        } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : "flex flex-col"}`}
-      >
-        {isSettingsOpen ? (
-          <SettingsTab
-            settings={settings}
-            setSettings={setSettings}
-            appTheme={appTheme}
-            setAppTheme={setAppTheme}
-          />
-        ) : (
-          <>
-            {appState === AppState.INITIAL && (
-              <StartPane
-                doCreate={doCreate}
-                doCreateFromText={doCreateFromText}
-                importFromCode={importFromCode}
-                settings={settings}
-                setSettings={setSettings}
-              />
-            )}
-
-            {isCodingOrReady && (
-              <PreviewPane
-                settings={settings}
-                onOpenVersions={() => {
-                  setIsHistoryOpen(true);
-                  setMobilePane("chat");
-                }}
-              />
-            )}
-          </>
+          </aside>
         )}
-      </main>
+
+        <main
+          className={`min-h-0 min-w-0 flex-1 ${
+            isCodingOrReady && !isSettingsOpen && mobilePane === "chat"
+              ? "hidden lg:flex"
+              : "flex flex-col"
+          }`}
+        >
+          {isSettingsOpen ? (
+            <SettingsTab
+              settings={settings}
+              setSettings={setSettings}
+              appTheme={appTheme}
+              setAppTheme={setAppTheme}
+            />
+          ) : (
+            <>
+              {appState === AppState.INITIAL && (
+                <StartPane
+                  doCreate={doCreate}
+                  doCreateFromText={doCreateFromText}
+                  importFromCode={importFromCode}
+                  settings={settings}
+                  setSettings={setSettings}
+                />
+              )}
+
+              {isCodingOrReady && (
+                <PreviewPane
+                  settings={settings}
+                  onOpenVersions={() => {
+                    setIsHistoryOpen(true);
+                    setMobilePane("chat");
+                  }}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

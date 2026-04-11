@@ -73,15 +73,16 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
       : currentCode;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
+    <div className="flex min-h-0 flex-1 flex-col">
       <Tabs
         value={activeTab}
         onValueChange={setActiveTab}
-        className="flex-1 flex flex-col min-h-0"
+        className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="relative flex items-center justify-between px-4 py-2 shrink-0 border-b border-white/10 dark:border-white/5 bg-white/70 dark:bg-[#131b2b]/70 backdrop-blur-xl">
-          <div className="flex items-center gap-2">
-            <TabsList>
+        <div className="shrink-0 border-b border-white/10 bg-white/70 px-3 py-2 backdrop-blur-xl dark:border-white/5 dark:bg-[#131b2b]/70 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <TabsList className="shrink-0">
               <TabsTrigger value="desktop" title="Desktop" data-testid="tab-desktop">
                 <FaDesktop />
               </TabsTrigger>
@@ -93,8 +94,8 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                 Code
               </TabsTrigger>
             </TabsList>
-            {(activeTab === "desktop" || activeTab === "mobile") && (
-              <div className="hidden sm:inline-flex items-center gap-2">
+              {(activeTab === "desktop" || activeTab === "mobile") && (
+                <div className="hidden items-center gap-2 sm:inline-flex">
                 {activeTab === "desktop" && (
                   <div className="inline-flex items-center rounded-lg bg-black/5 dark:bg-white/5 p-1">
                     <button
@@ -137,33 +138,66 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                 >
                   <LuExternalLink />
                 </Button>
-              </div>
-            )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              {(appState === AppState.CODE_READY || isSelectedVariantComplete) && (
+                <Button
+                  onClick={() => downloadCode(previewCode)}
+                  variant="ghost"
+                  size="icon"
+                  title="Download Code"
+                  className="h-9 w-9"
+                  data-testid="download-code"
+                >
+                  <LuDownload />
+                </Button>
+              )}
+              <Button
+                onClick={() => {
+                  const iframes = document.querySelectorAll("iframe");
+                  iframes.forEach((iframe) => {
+                    if (iframe.srcdoc) {
+                      const content = iframe.srcdoc;
+                      iframe.srcdoc = "";
+                      iframe.srcdoc = content;
+                    }
+                  });
+                }}
+                variant="ghost"
+                size="icon"
+                title="Refresh Preview"
+                className="h-9 w-9"
+              >
+                <LuRefreshCw />
+              </Button>
+            </div>
           </div>
 
-          {/* Version navigation */}
           {totalVersions > 0 && (
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 hidden md:flex items-center justify-center gap-1 bg-black/5 dark:bg-white/5 rounded-full p-1 border border-white/10 dark:border-white/5 backdrop-blur-sm">
+            <div className="mt-2 hidden items-center justify-center gap-1 rounded-full border border-white/10 bg-black/5 p-1 backdrop-blur-sm dark:border-white/5 dark:bg-white/5 md:flex">
               <Button
                 onClick={() => canGoPrev && setHead(sortedCommits[currentVersionIndex - 1].hash)}
                 variant="ghost"
                 size="icon"
                 title="Previous version"
-                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-[#222d41] ${!canGoPrev ? "opacity-30 cursor-not-allowed" : ""}`}
+                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-[#222d41] ${!canGoPrev ? "cursor-not-allowed opacity-30" : ""}`}
                 disabled={!canGoPrev}
               >
-                <LuChevronLeft className="w-3.5 h-3.5" />
+                <LuChevronLeft className="h-3.5 w-3.5" />
               </Button>
               <div
                 onClick={onOpenVersions}
-                className="flex items-center justify-center gap-2 px-1 cursor-pointer hover:opacity-70 transition-opacity w-32"
+                className="flex w-32 cursor-pointer items-center justify-center gap-2 px-1 transition-opacity hover:opacity-70"
                 title="View all versions"
               >
-                <span className="text-xs font-semibold text-[#222222] dark:text-[#e8ecff] leading-none">
+                <span className="text-xs font-semibold leading-none text-[#222222] dark:text-[#e8ecff]">
                   Version {currentVersionIndex + 1}
                 </span>
                 {currentVersionIndex === totalVersions - 1 && (
-                  <span className="rounded-full bg-black/5 dark:bg-white/5 px-2 py-0.5 text-[10px] font-medium text-gray-700 dark:text-gray-300 leading-none flex items-center h-4">
+                  <span className="flex h-4 items-center rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium leading-none text-gray-700 dark:bg-white/5 dark:text-gray-300">
                     Latest
                   </span>
                 )}
@@ -173,46 +207,13 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                 variant="ghost"
                 size="icon"
                 title="Next version"
-                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-[#222d41] ${!canGoNext ? "opacity-30 cursor-not-allowed" : ""}`}
+                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-[#222d41] ${!canGoNext ? "cursor-not-allowed opacity-30" : ""}`}
                 disabled={!canGoNext}
               >
-                <LuChevronRight className="w-3.5 h-3.5" />
+                <LuChevronRight className="h-3.5 w-3.5" />
               </Button>
             </div>
           )}
-
-          <div className="flex items-center gap-1">
-            {(appState === AppState.CODE_READY || isSelectedVariantComplete) && (
-              <Button
-                onClick={() => downloadCode(previewCode)}
-                variant="ghost"
-                size="icon"
-                title="Download Code"
-                className="h-9 w-9"
-                data-testid="download-code"
-              >
-                <LuDownload />
-              </Button>
-            )}
-            <Button
-              onClick={() => {
-                const iframes = document.querySelectorAll("iframe");
-                iframes.forEach((iframe) => {
-                  if (iframe.srcdoc) {
-                    const content = iframe.srcdoc;
-                    iframe.srcdoc = "";
-                    iframe.srcdoc = content;
-                  }
-                });
-              }}
-              variant="ghost"
-              size="icon"
-              title="Refresh Preview"
-              className="h-9 w-9"
-            >
-              <LuRefreshCw />
-            </Button>
-          </div>
         </div>
         <TabsContent value="desktop" className="flex-1 min-h-0 mt-0 data-[state=active]:flex data-[state=active]:flex-col">
           <PreviewComponent

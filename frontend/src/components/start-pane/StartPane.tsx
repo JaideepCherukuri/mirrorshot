@@ -23,12 +23,12 @@ const StartPane: React.FC<Props> = ({
   setSettings,
 }) => {
   return (
-    <div className="flex flex-col justify-center items-center py-8 min-h-[80vh]">
-      <div className="mb-8 text-center">
-        <h1 className="text-3xl font-bold text-[#222222] dark:text-[#e8ecff] tracking-tight">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
+      <div className="mb-8 max-w-2xl text-center">
+        <h1 className="text-3xl font-bold tracking-tight text-[#222222] dark:text-[#e8ecff] sm:text-4xl">
           What would you like to build?
         </h1>
-        <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+        <p className="mt-3 text-sm text-gray-500 dark:text-gray-400 sm:text-base">
           Upload a screenshot, enter a URL, or describe your idea
         </p>
       </div>

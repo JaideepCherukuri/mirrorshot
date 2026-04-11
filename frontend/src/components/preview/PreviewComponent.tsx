@@ -22,6 +22,10 @@ function PreviewComponent({
 }: Props) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const [contentHeight, setContentHeight] = useState(
+    device === "desktop" ? 900 : 812,
+  );
+  const [scale, setScale] = useState(1);
 
   // Don't update code more often than every 200ms.
   const throttledCode = useThrottle(code, 200);
@@ -86,15 +90,21 @@ function PreviewComponent({
   // Auto-resize iframe to content height to avoid blank white space.
   useEffect(() => {
     const iframe = iframeRef.current;
+    const viewportWidth =
+      device === "desktop" ? DESKTOP_VIEWPORT_WIDTH : MOBILE_VIEWPORT_WIDTH;
 
     const resizeToContent = () => {
       if (!iframe) return;
       try {
         const doc = iframe.contentDocument || iframe.contentWindow?.document;
         if (doc?.body) {
-          const contentHeight = doc.body.scrollHeight;
-          if (contentHeight > 0) {
-            iframe.style.height = `${contentHeight}px`;
+          const nextHeight = Math.max(
+            device === "desktop" ? 720 : 640,
+            doc.body.scrollHeight,
+            doc.documentElement?.scrollHeight || 0,
+          );
+          if (nextHeight > 0) {
+            setContentHeight(nextHeight);
           }
         }
       } catch {
@@ -106,35 +116,19 @@ function PreviewComponent({
       const wrapper = wrapperRef.current;
       if (!wrapper || !iframe) return;
 
-      const viewportWidth = wrapper.clientWidth;
-      const viewportHeight = wrapper.clientHeight;
+      const availableWidth = Math.max(
+        0,
+        wrapper.clientWidth - (device === "desktop" ? 32 : 24),
+      );
+      const nextScale =
+        device === "desktop"
+          ? activeMode === "fit"
+            ? Math.min(1, availableWidth / viewportWidth)
+            : 1
+          : Math.min(1, availableWidth / viewportWidth);
 
-      if (device === "desktop") {
-        const scaleValue =
-          activeMode === "fit"
-            ? Math.min(1, viewportWidth / DESKTOP_VIEWPORT_WIDTH)
-            : 1;
-
-        onScaleChange?.(scaleValue);
-        iframe.style.width = `${DESKTOP_VIEWPORT_WIDTH}px`;
-        // Set initial height, then auto-resize on load
-        iframe.style.height = `${scaleValue > 0 ? viewportHeight / scaleValue : viewportHeight}px`;
-        iframe.style.transform = `scale(${scaleValue})`;
-        iframe.style.transformOrigin = "top left";
-
-        // Auto-resize to content after load
-        resizeToContent();
-        return;
-      }
-
-      // Mobile preview
-      const mobileScale = Math.min(1, viewportWidth / MOBILE_VIEWPORT_WIDTH);
-      onScaleChange?.(mobileScale);
-      iframe.style.width = `${MOBILE_VIEWPORT_WIDTH}px`;
-      iframe.style.height = `${mobileScale > 0 ? viewportHeight / mobileScale : viewportHeight}px`;
-      iframe.style.transform = mobileScale < 1 ? `scale(${mobileScale})` : "scale(1)";
-      iframe.style.transformOrigin = "top left";
-
+      setScale(nextScale || 1);
+      onScaleChange?.(nextScale || 1);
       resizeToContent();
     };
 
@@ -200,28 +194,45 @@ function PreviewComponent({
 
   return (
     <div
-      className={`flex-1 min-h-0 relative ${
-        device === "mobile"
-          ? "flex justify-center overflow-auto bg-gray-100 dark:bg-zinc-900"
-          : activeMode === "fit"
-            ? "flex justify-center overflow-hidden"
-            : "overflow-auto"
+      className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+        device === "mobile" ? "bg-gray-100 dark:bg-zinc-900" : ""
       }`}
     >
       <div
         ref={wrapperRef}
-        className={`w-full ${device === "mobile" ? "flex justify-center h-full min-h-[60vh]" : "h-full"}`}
+        className={`min-h-0 min-w-0 flex-1 overflow-auto ${
+          device === "mobile" ? "p-3 sm:p-4" : activeMode === "fit" ? "p-3 sm:p-4" : ""
+        }`}
       >
-        <iframe
-          id={`preview-${device}`}
-          ref={iframeRef}
-          title="Preview"
-          className={classNames(
-            {
-              "border-0": true,
-            }
-          )}
-        ></iframe>
+        <div className="flex min-h-full min-w-full items-start justify-center">
+          <div
+            className="relative shrink-0 overflow-hidden rounded-[24px] border border-black/5 bg-white shadow-[0_12px_32px_rgba(15,23,42,0.12)] dark:border-white/10 dark:bg-[#111827]"
+            style={{
+              width:
+                (device === "desktop" ? DESKTOP_VIEWPORT_WIDTH : MOBILE_VIEWPORT_WIDTH) *
+                scale,
+              height: contentHeight * scale,
+            }}
+          >
+            <iframe
+              id={`preview-${device}`}
+              ref={iframeRef}
+              title="Preview"
+              className={classNames("border-0 bg-white", {
+                "rounded-[24px]": device === "mobile",
+              })}
+              style={{
+                width:
+                  device === "desktop"
+                    ? DESKTOP_VIEWPORT_WIDTH
+                    : MOBILE_VIEWPORT_WIDTH,
+                height: contentHeight,
+                transform: `scale(${scale})`,
+                transformOrigin: "top left",
+              }}
+            ></iframe>
+          </div>
+        </div>
       </div>
     </div>
   );

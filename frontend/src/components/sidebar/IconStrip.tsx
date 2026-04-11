@@ -26,7 +26,7 @@ function IconStrip({
   onOpenSettings,
 }: IconStripProps) {
   return (
-    <div className="flex w-full items-center justify-between border-b border-white/10 dark:border-white/5 bg-white/60 dark:bg-[#131b2b]/80 backdrop-blur-xl px-2 py-2 lg:h-full lg:w-16 lg:flex-col lg:items-center lg:gap-y-1 lg:border-b-0 lg:border-r lg:border-white/10 lg:dark:border-white/5 lg:px-0 lg:py-4">
+    <div className="flex w-full items-center justify-between border-b border-white/10 bg-white/70 px-3 py-2 backdrop-blur-xl dark:border-white/5 dark:bg-[#131b2b]/85 lg:h-full lg:w-16 lg:flex-col lg:items-center lg:gap-y-1 lg:border-b-0 lg:border-r lg:border-white/10 lg:px-0 lg:py-4 lg:dark:border-white/5">
       {/* Logo */}
       <button
         onClick={onLogoClick}
@@ -39,7 +39,7 @@ function IconStrip({
         />
       </button>
 
-      <div className="flex items-center gap-1 lg:flex-col lg:gap-1 lg:contents">
+      <div className="flex min-w-0 items-center gap-1 lg:flex-col lg:gap-1 lg:contents">
         {/* Editor */}
         {showEditor && (
           <button

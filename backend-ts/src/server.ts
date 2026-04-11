@@ -252,6 +252,14 @@ function appendAttemptGuidance(
   };
 }
 
+function buildIncompleteOutputPrompt() {
+  return [
+    "The previous attempt was incomplete and could not be accepted.",
+    "Return a complete, runnable page instead of a partial fragment.",
+    "Finish the full visible viewport with all required structure, styles, and content.",
+  ].join(" ");
+}
+
 async function handleGeneration(
   task: GenerationTask,
   request: GenerationRequest,
@@ -322,40 +330,45 @@ async function handleGeneration(
 
         if (!isAcceptableGenerationResult(result)) {
           lastError = "Generation output was too incomplete to accept.";
+          feedbackInstruction = buildIncompleteOutputPrompt();
           console.warn(
             `[TASK] variant result rejected taskId=${task.id} variant=${index} model=${attempt.modelId}`,
           );
           continue;
         }
 
-        const useFastFirstPass =
-          strategy.visualEvaluationMode === "fast-first-pass" &&
+        const useFastPrecheck =
+          strategy.visualEvaluationMode === "fast-precheck" &&
           attemptIndex === 0;
-        let acceptedByFastEval = false;
-        let forceFullEvaluation = false;
 
-        if (useFastFirstPass) {
+        if (useFastPrecheck) {
           broadcastTaskMessage(task, {
             type: "status",
-            value: "Evaluating visual fidelity...",
+            value: "Running fast visual precheck...",
             variantIndex: index,
           });
 
           try {
             const quickEvaluation = await evaluateVisualFidelity(request, result, {
               profile: "fast",
+              threshold: strategy.fastRejectVisualScore,
             });
-            if (quickEvaluation?.accepted) {
-              acceptedByFastEval = true;
+            if (quickEvaluation) {
               const scorePercent = (quickEvaluation.score * 100).toFixed(1);
-              broadcastTaskMessage(task, {
-                type: "status",
-                value: `Visual score ${scorePercent}%, accepted.`,
-                variantIndex: index,
-              });
-            } else if (quickEvaluation) {
-              forceFullEvaluation = true;
-              const scorePercent = (quickEvaluation.score * 100).toFixed(1);
+              if (!quickEvaluation.accepted) {
+                lastError = quickEvaluation.summary;
+                feedbackInstruction = buildVisualCorrectionPrompt(quickEvaluation);
+                broadcastTaskMessage(task, {
+                  type: "status",
+                  value: `Fast visual score ${scorePercent}%, refining...`,
+                  variantIndex: index,
+                });
+                console.warn(
+                  `[TASK] fast visual precheck rejected taskId=${task.id} variant=${index} score=${quickEvaluation.score.toFixed(4)}`,
+                );
+                continue;
+              }
+
               broadcastTaskMessage(task, {
                 type: "status",
                 value: `Fast visual score ${scorePercent}%, running full check...`,
@@ -364,18 +377,13 @@ async function handleGeneration(
             }
           } catch (error: any) {
             const errorMsg = error?.message || String(error);
-            forceFullEvaluation = true;
             console.error(
-              `[TASK] fast visual eval failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
+              `[TASK] fast visual precheck failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
             );
           }
         }
 
-        const shouldRunFullEvaluation =
-          !acceptedByFastEval &&
-          (strategy.visualEvaluationMode === "always" ||
-            attemptIndex > 0 ||
-            forceFullEvaluation);
+        const shouldRunFullEvaluation = true;
 
         if (shouldRunFullEvaluation) {
           broadcastTaskMessage(task, {
@@ -387,6 +395,7 @@ async function handleGeneration(
           try {
             const evaluation = await evaluateVisualFidelity(request, result, {
               profile: "full",
+              threshold: strategy.minimumVisualScore,
             });
             if (evaluation) {
               const scorePercent = (evaluation.score * 100).toFixed(1);

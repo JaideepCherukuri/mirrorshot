@@ -20,7 +20,9 @@ export interface VariantExecutionPlan {
 export interface GenerationStrategy {
   kind: "simple-clone" | "guided-clone" | "complex-clone";
   variantPlans: VariantExecutionPlan[];
-  visualEvaluationMode: "fast-first-pass" | "always";
+  visualEvaluationMode: "fast-precheck" | "always";
+  minimumVisualScore: number;
+  fastRejectVisualScore?: number;
 }
 
 function cloneModel(
@@ -84,6 +86,13 @@ export function deriveGenerationStrategy(
               maxStepCount: 2,
               maxOutputTokens: 24576,
             }),
+            cloneModel(PRO, {
+              displayName: `${PRO.displayName} Recovery`,
+              thinkingBudget: 4096,
+              maxToolTurns: 6,
+              maxStepCount: 3,
+              maxOutputTokens: 32768,
+            }),
           ],
         },
         {
@@ -96,10 +105,19 @@ export function deriveGenerationStrategy(
               maxStepCount: 3,
               maxOutputTokens: 28672,
             }),
+            cloneModel(PRO, {
+              displayName: `${PRO.displayName} Recovery`,
+              thinkingBudget: 4096,
+              maxToolTurns: 6,
+              maxStepCount: 3,
+              maxOutputTokens: 32768,
+            }),
           ],
         },
       ],
-      visualEvaluationMode: "fast-first-pass",
+      visualEvaluationMode: "fast-precheck",
+      minimumVisualScore: 0.88,
+      fastRejectVisualScore: 0.72,
     };
   }
 
@@ -134,6 +152,7 @@ export function deriveGenerationStrategy(
         },
       ],
       visualEvaluationMode: "always",
+      minimumVisualScore: 0.8,
     };
   }
 
@@ -176,6 +195,7 @@ export function deriveGenerationStrategy(
         },
       ],
       visualEvaluationMode: "always",
+      minimumVisualScore: 0.82,
     };
   }
 
@@ -199,6 +219,7 @@ export function deriveGenerationStrategy(
       },
     ],
     visualEvaluationMode: "always",
+    minimumVisualScore: 0.8,
   };
 }
 

@@ -25,6 +25,7 @@ type WebSocketResponse = {
     | "thinking"
     | "assistant"
     | "toolStart"
+    | "toolProgress"
     | "toolResult";
   value?: string;
   data?: any;
@@ -51,6 +52,7 @@ interface CodeGenerationCallbacks {
   onThinking: (content: string, variantIndex: number, eventId?: string) => void;
   onAssistant: (content: string, variantIndex: number, eventId?: string) => void;
   onToolStart: (data: any, variantIndex: number, eventId?: string) => void;
+  onToolProgress: (data: any, variantIndex: number, eventId?: string) => void;
   onToolResult: (data: any, variantIndex: number, eventId?: string) => void;
   onCancel: (
     reason: "user_cancelled" | "request_failed" | "connection_error",
@@ -134,6 +136,8 @@ export function generateCode(
       callbacks.onAssistant(response.value || "", response.variantIndex, response.eventId);
     } else if (response.type === "toolStart") {
       callbacks.onToolStart(response.data, response.variantIndex, response.eventId);
+    } else if (response.type === "toolProgress") {
+      callbacks.onToolProgress(response.data, response.variantIndex, response.eventId);
     } else if (response.type === "toolResult") {
       callbacks.onToolResult(response.data, response.variantIndex, response.eventId);
     } else if (response.type === "error") {

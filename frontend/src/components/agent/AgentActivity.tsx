@@ -156,7 +156,7 @@ function getEventTitle(event: AgentEvent): string {
 
 
 function renderToolDetails(event: AgentEvent, variantCode?: string) {
-  if (!event.input && !event.output) return null;
+  if (!event.input && !event.output && !event.content?.trim()) return null;
 
   const renderJson = (data: unknown) => {
     if (!data) return null;
@@ -183,9 +183,20 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
     output && Array.isArray(output.images) ? (output.images as Array<any>) : null;
   const edits =
     output && Array.isArray(output.edits) ? (output.edits as Array<any>) : null;
+  const progressLog = event.content?.trim();
 
   return (
     <div className="text-sm text-gray-700 dark:text-gray-200">
+      {progressLog && (
+        <div className="mb-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-900/20 p-3">
+          <div className="text-xs uppercase tracking-wide text-amber-600 dark:text-amber-300">
+            Live activity
+          </div>
+          <div className="mt-2 whitespace-pre-wrap break-words text-xs text-amber-900 dark:text-amber-100">
+            {progressLog}
+          </div>
+        </div>
+      )}
       {hasError && (
         <div className="rounded-md border border-red-200 dark:border-red-700 bg-red-50 dark:bg-red-900/30 p-3">
           <div className="text-xs uppercase tracking-wide text-red-500">Error</div>
@@ -258,13 +269,16 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
               {images.map((item, index) => (
                 <div key={`${item.prompt}-${index}`} className="flex gap-3 py-2">
                   <div className="w-1/2 shrink-0">
-                    {item.url ? (
-                      <img
-                        src={item.url}
-                        alt={item.prompt || `Generated image ${index + 1}`}
-                        className="w-full rounded object-cover"
-                        loading="lazy"
-                      />
+                    {item.asset ? (
+                      <div className="rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/60 p-3 text-xs text-gray-500 dark:text-gray-300">
+                        <div>{item.status === "generated" ? "Generated asset" : "Failed"}</div>
+                        {item.asset.mimeType && <div className="mt-1">{item.asset.mimeType}</div>}
+                        {item.asset.bytes ? (
+                          <div className="mt-1">
+                            {Math.max(1, Math.round(item.asset.bytes / 1024))} KB
+                          </div>
+                        ) : null}
+                      </div>
                     ) : (
                       <div className="aspect-square rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-xs text-gray-400">
                         Failed
@@ -272,7 +286,12 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
                     )}
                   </div>
                   <div className="w-1/2 text-xs text-gray-600 dark:text-gray-400 self-center">
-                    {item.prompt}
+                    <div>{item.prompt}</div>
+                    {item.cached ? (
+                      <div className="mt-1 text-[11px] uppercase tracking-wide text-emerald-600 dark:text-emerald-300">
+                        Cache hit
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               ))}
@@ -387,7 +406,7 @@ function AgentEventCard({
   }, [autoExpand]);
 
   const isExpanded =
-    (event.type !== "thinking" && event.status === "running") || expanded;
+    event.status === "running" || autoExpand || expanded;
 
   if (event.type === "assistant") {
     if (!event.content) return null;

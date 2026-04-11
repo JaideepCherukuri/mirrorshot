@@ -84,6 +84,7 @@ function ActivityRow({ event }: { event: ActivityEvent }) {
   const hasContent = event.content.length > 0;
   const isThinking = event.type === "thinking";
   const isAssistant = event.type === "assistant";
+  const isTool = event.type === "toolStart" || event.type === "toolComplete" || event.type === "toolError";
   const isCollapsible = isThinking && hasContent;
 
   return (
@@ -121,8 +122,8 @@ function ActivityRow({ event }: { event: ActivityEvent }) {
             {event.isStreaming && isThinking && <StreamingCursor />}
           </div>
 
-          {/* Inline content for assistant messages */}
-          {isAssistant && hasContent && (
+          {/* Inline content for assistant/tool messages */}
+          {(isAssistant || isTool) && hasContent && (
             <div className="mt-0.5">
               <p className="text-xs text-gray-600 dark:text-gray-400 whitespace-pre-wrap break-words line-clamp-3">
                 {event.content}

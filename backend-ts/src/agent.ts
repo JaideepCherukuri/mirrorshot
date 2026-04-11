@@ -15,6 +15,107 @@ const CHARS_PER_TOKEN = 4;
 const MAX_OUTPUT_TOKENS = 32768;
 const MAX_STEP_COUNT = 3;
 
+function summarizeDataUrl(url: string) {
+  const match = url.match(/^data:([^;]+);base64,(.+)$/);
+  const base64 = match?.[2] || "";
+  return {
+    type: "data-url",
+    mimeType: match?.[1] || "application/octet-stream",
+    bytes: Math.floor((base64.length * 3) / 4),
+  };
+}
+
+function sanitizeValue(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+
+  if (typeof value === "string") {
+    if (value.startsWith("data:")) {
+      return summarizeDataUrl(value);
+    }
+    return value.length > 400 ? `${value.slice(0, 400)}...` : value;
+  }
+
+  if (typeof value !== "object") {
+    return value;
+  }
+
+  if (depth >= 3) {
+    return "[truncated]";
+  }
+
+  if (Array.isArray(value)) {
+    return value.slice(0, 12).map((item) => sanitizeValue(item, depth + 1));
+  }
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, nextValue]) => [
+      key,
+      sanitizeValue(nextValue, depth + 1),
+    ]),
+  );
+}
+
+function sanitizeToolInput(toolName: string, input: unknown) {
+  if (toolName === "create_file") {
+    const value = (input || {}) as Record<string, unknown>;
+    return {
+      path: value.path || "index.html",
+      contentLength: typeof value.content === "string" ? value.content.length : 0,
+    };
+  }
+
+  if (toolName === "edit_file") {
+    const value = (input || {}) as Record<string, unknown>;
+    const edits = Array.isArray(value.edits) ? value.edits.length : 0;
+    return {
+      path: value.path || "index.html",
+      edits,
+      hasSingleReplace:
+        typeof value.old_text === "string" && typeof value.new_text === "string",
+    };
+  }
+
+  if (toolName === "generate_images") {
+    const value = (input || {}) as Record<string, unknown>;
+    const prompts = Array.isArray(value.prompts)
+      ? value.prompts.map((prompt) => String(prompt))
+      : [];
+    return {
+      count: prompts.length,
+      prompts,
+    };
+  }
+
+  return sanitizeValue(input);
+}
+
+function sanitizeToolOutput(toolName: string, output: unknown) {
+  if (toolName === "generate_images") {
+    const value = (output || {}) as Record<string, unknown>;
+    const images = Array.isArray(value.images)
+      ? value.images.map((image) => {
+          const next = image as Record<string, unknown>;
+          const rawUrl =
+            typeof next.url === "string" ? next.url : null;
+          return {
+            prompt: typeof next.prompt === "string" ? next.prompt : "",
+            status: next.status,
+            cached: next.cached === true,
+            asset: rawUrl ? summarizeDataUrl(rawUrl) : null,
+          };
+        })
+      : [];
+    return {
+      images,
+      stats: sanitizeValue(value.stats),
+    };
+  }
+
+  return sanitizeValue(output);
+}
+
 // Estimate tokens from text
 function estimateTokens(text: string): number {
   return Math.max(0, Math.round((text || "").length / CHARS_PER_TOKEN));
@@ -188,6 +289,16 @@ export async function runAgent(
     request.isImageGenerationEnabled,
     geminiApiKey,
     onCodeUpdate,
+    {
+      onToolProgress: (update) => {
+        callbacks.sendMessage({
+          type: "toolProgress",
+          data: update,
+          eventId: `tool-${callbacks.variantIndex}-${update.toolCallId}`,
+          variantIndex: callbacks.variantIndex,
+        });
+      },
+    },
   );
 
   // Build initial messages
@@ -257,11 +368,19 @@ export async function runAgent(
 
       // Stream events to frontend
       let currentThinkingId: string | null = null;
+      let currentAssistantId: string | null = null;
       let assistantText = "";
       let hasToolCalls = false;
+      const toolEventIds = new Map<string, string>();
 
       for await (const event of result.fullStream) {
         switch (event.type) {
+          case "reasoning-start":
+            if (!currentThinkingId) {
+              currentThinkingId = nextEventId("thinking");
+            }
+            break;
+
           case "reasoning-delta":
             if (!currentThinkingId) {
               currentThinkingId = nextEventId("thinking");
@@ -275,31 +394,27 @@ export async function runAgent(
             break;
 
           case "text-delta":
+            if (!currentAssistantId) {
+              currentAssistantId = nextEventId("assistant");
+            }
             assistantText += event.text;
             callbacks.sendMessage({
               type: "assistant",
               value: event.text,
-              eventId: nextEventId("assistant"),
+              eventId: currentAssistantId,
               variantIndex: callbacks.variantIndex,
             });
             break;
 
           case "tool-call": {
             hasToolCalls = true;
-            const toolEventId = nextEventId("tool");
+            const toolEventId = `tool-${callbacks.variantIndex}-${event.toolCallId}`;
+            toolEventIds.set(event.toolCallId, toolEventId);
             callbacks.sendMessage({
               type: "toolStart",
               data: {
                 name: event.toolName,
-                input:
-                  event.toolName === "create_file"
-                    ? {
-                        path:
-                          (event.input as any)?.path || "index.html",
-                        contentLength: ((event.input as any)?.content || "")
-                          .length,
-                      }
-                    : event.input,
+                input: sanitizeToolInput(event.toolName, event.input),
               },
               eventId: toolEventId,
               variantIndex: callbacks.variantIndex,
@@ -308,21 +423,26 @@ export async function runAgent(
           }
 
           case "tool-result": {
+            const toolEventId =
+              toolEventIds.get(event.toolCallId) ||
+              `tool-${callbacks.variantIndex}-${event.toolCallId}`;
             callbacks.sendMessage({
               type: "toolResult",
               data: {
                 name: event.toolName,
-                output: JSON.stringify(event.output).substring(0, 500),
+                output: sanitizeToolOutput(event.toolName, event.output),
                 ok: true,
               },
-              eventId: nextEventId("tool-result"),
+              eventId: toolEventId,
               variantIndex: callbacks.variantIndex,
             });
+            toolEventIds.delete(event.toolCallId);
             break;
           }
 
           case "finish-step":
             currentThinkingId = null;
+            currentAssistantId = null;
             break;
         }
       }

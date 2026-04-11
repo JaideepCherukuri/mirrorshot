@@ -373,6 +373,11 @@ function App() {
           setCommitCode(commit.hash, variantIndex, code);
         },
         onStatusUpdate: (line, variantIndex, eventId) => {
+          const isHeartbeatLine =
+            line === "Task is still running in the background.";
+          if (isHeartbeatLine) {
+            return;
+          }
           appendExecutionConsole(variantIndex, line);
           useActivityStore.getState().addEvent({
             id: eventId || `status-${variantIndex}-${line}`,
@@ -574,6 +579,20 @@ function App() {
             createdAt: Date.now(),
             isStreaming: true,
           });
+        },
+        onToolProgress: (data, variantIndex, eventId) => {
+          if (!eventId || !data?.message) return;
+          appendAgentEventContent(
+            commit.hash,
+            variantIndex,
+            eventId,
+            `${data.message}\n`
+          );
+          const actToolId = `activity-tool-${variantIndex}-${eventId}`;
+          useActivityStore.getState().appendContent(
+            actToolId,
+            `${data.message}\n`
+          );
         },
         onToolResult: (data, variantIndex, eventId) => {
           if (!eventId) return;

@@ -3,12 +3,95 @@ import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
 import type { AgentFileState } from "./types.js";
 
+const IMAGE_GENERATION_MODEL = "gemini-3.1-flash-image-preview";
+const DEFAULT_IMAGE_GENERATION_CONCURRENCY = 3;
+const sharedGeneratedImageCache = new Map<string, string>();
+
+export interface ToolProgressUpdate {
+  toolCallId: string;
+  toolName: string;
+  message: string;
+  completed: number;
+  total: number;
+  prompt?: string;
+  status?: "cache-hit" | "started" | "generated" | "failed";
+}
+
+export interface CreateToolsOptions {
+  onToolProgress?: (update: ToolProgressUpdate) => void;
+  imageGenerator?: (input: {
+    prompt: string;
+    abortSignal?: AbortSignal;
+  }) => Promise<string | null>;
+  imageCache?: Map<string, string>;
+}
+
+function buildImageCacheKey(prompt: string) {
+  return `${IMAGE_GENERATION_MODEL}:${prompt.trim()}`;
+}
+
+async function generateImageWithGemini({
+  prompt,
+  apiKey,
+}: {
+  prompt: string;
+  apiKey: string;
+}) {
+  const genai = new GoogleGenAI({ apiKey });
+  const response = await genai.models.generateContent({
+    model: IMAGE_GENERATION_MODEL,
+    contents: `Generate an image based on this description. Output only the image, no text. Description: ${prompt}`,
+    config: {
+      responseModalities: ["IMAGE"],
+    },
+  });
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (!parts) {
+    return null;
+  }
+
+  for (const part of parts) {
+    if (part.inlineData?.data) {
+      const mime = part.inlineData.mimeType || "image/jpeg";
+      return `data:${mime};base64,${part.inlineData.data}`;
+    }
+  }
+
+  return null;
+}
+
+async function mapWithConcurrency<TInput, TOutput>(
+  items: TInput[],
+  limit: number,
+  worker: (item: TInput, index: number) => Promise<TOutput>,
+) {
+  if (items.length === 0) {
+    return [] as TOutput[];
+  }
+
+  const results = new Array<TOutput>(items.length);
+  let nextIndex = 0;
+  const concurrency = Math.max(1, Math.min(limit, items.length));
+
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex++;
+        results[currentIndex] = await worker(items[currentIndex], currentIndex);
+      }
+    }),
+  );
+
+  return results;
+}
+
 // Tool definitions for the AI SDK
 export function createTools(
   fileState: AgentFileState,
   imageGenerationEnabled: boolean,
   geminiApiKey: string,
   onCodeUpdate: (code: string) => void,
+  options: CreateToolsOptions = {},
 ) {
   const tools: Record<string, any> = {
     create_file: tool({
@@ -97,43 +180,162 @@ export function createTools(
           .array(z.string().describe("Prompt describing a single image to generate."))
           .describe("Array of image generation prompts."),
       }),
-      execute: async ({ prompts }) => {
-        const results: Record<string, string | null> = {};
-        const genai = new GoogleGenAI({ apiKey: geminiApiKey });
+      execute: async ({ prompts }, execOptions) => {
+        const normalizedPrompts = prompts
+          .map((prompt) => prompt.trim())
+          .filter(Boolean);
 
-        for (const prompt of prompts) {
-          try {
-            const response = await genai.models.generateContent({
-              model: "gemini-3.1-flash-image-preview",
-              contents: `Generate an image based on this description. Output only the image, no text. Description: ${prompt}`,
-              config: {
-                responseModalities: ["IMAGE"],
-              },
-            });
-            const parts = response.candidates?.[0]?.content?.parts;
-            if (parts) {
-              for (const part of parts) {
-                if (part.inlineData?.data) {
-                  const mime = part.inlineData.mimeType || "image/jpeg";
-                  results[prompt] = `data:${mime};base64,${part.inlineData.data}`;
-                  break;
-                }
-              }
-            }
-            if (!results[prompt]) results[prompt] = null;
-          } catch (e) {
-            console.error(`Image generation failed for "${prompt}":`, e);
-            results[prompt] = null;
-          }
+        if (normalizedPrompts.length === 0) {
+          return {
+            images: [],
+            stats: {
+              total: 0,
+              generated: 0,
+              failed: 0,
+              cacheHits: 0,
+            },
+            instruction: "No image prompts were provided.",
+          };
         }
 
+        const imageCache = options.imageCache ?? sharedGeneratedImageCache;
+        const imageGenerator =
+          options.imageGenerator ??
+          ((input: { prompt: string }) =>
+            generateImageWithGemini({
+              prompt: input.prompt,
+              apiKey: geminiApiKey,
+            }));
+
+        const uniquePrompts = [...new Set(normalizedPrompts)];
+        const results = new Map<
+          string,
+          { url: string | null; status: "generated" | "failed"; cached: boolean }
+        >();
+        let completed = 0;
+        let cacheHits = 0;
+
+        const emitProgress = (update: Omit<ToolProgressUpdate, "toolCallId" | "toolName">) => {
+          options.onToolProgress?.({
+            toolCallId: execOptions.toolCallId,
+            toolName: "generate_images",
+            ...update,
+          });
+        };
+
+        await mapWithConcurrency(
+          uniquePrompts,
+          DEFAULT_IMAGE_GENERATION_CONCURRENCY,
+          async (prompt) => {
+            const cacheKey = buildImageCacheKey(prompt);
+            const cachedUrl = imageCache.get(cacheKey);
+
+            if (cachedUrl) {
+              completed += 1;
+              cacheHits += 1;
+              results.set(prompt, {
+                url: cachedUrl,
+                status: "generated",
+                cached: true,
+              });
+              emitProgress({
+                message: `Using cached asset ${completed}/${uniquePrompts.length}: ${prompt}`,
+                completed,
+                total: uniquePrompts.length,
+                prompt,
+                status: "cache-hit",
+              });
+              return;
+            }
+
+            emitProgress({
+              message: `Generating image ${completed + 1}/${uniquePrompts.length}: ${prompt}`,
+              completed,
+              total: uniquePrompts.length,
+              prompt,
+              status: "started",
+            });
+
+            try {
+              const url = await imageGenerator({
+                prompt,
+                abortSignal: execOptions.abortSignal,
+              });
+
+              completed += 1;
+
+              if (url) {
+                imageCache.set(cacheKey, url);
+                results.set(prompt, {
+                  url,
+                  status: "generated",
+                  cached: false,
+                });
+                emitProgress({
+                  message: `Generated image ${completed}/${uniquePrompts.length}: ${prompt}`,
+                  completed,
+                  total: uniquePrompts.length,
+                  prompt,
+                  status: "generated",
+                });
+                return;
+              }
+
+              results.set(prompt, {
+                url: null,
+                status: "failed",
+                cached: false,
+              });
+              emitProgress({
+                message: `Image generation failed ${completed}/${uniquePrompts.length}: ${prompt}`,
+                completed,
+                total: uniquePrompts.length,
+                prompt,
+                status: "failed",
+              });
+            } catch (e) {
+              completed += 1;
+              console.error(`Image generation failed for "${prompt}":`, e);
+              results.set(prompt, {
+                url: null,
+                status: "failed",
+                cached: false,
+              });
+              emitProgress({
+                message: `Image generation failed ${completed}/${uniquePrompts.length}: ${prompt}`,
+                completed,
+                total: uniquePrompts.length,
+                prompt,
+                status: "failed",
+              });
+            }
+          },
+        );
+
         // Return the actual data URLs to the model so it can use them in <img src="...">
-        return {
-          images: Object.entries(results).map(([prompt, url]) => ({
+        const images = normalizedPrompts.map((prompt) => {
+          const result = results.get(prompt) || {
+            url: null,
+            status: "failed" as const,
+            cached: false,
+          };
+          return {
             prompt,
-            url: url || null,
-            status: url ? "generated" : "failed",
-          })),
+            url: result.url,
+            status: result.status,
+            cached: result.cached,
+          };
+        });
+
+        return {
+          images,
+          stats: {
+            total: images.length,
+            generated: images.filter((image) => image.status === "generated")
+              .length,
+            failed: images.filter((image) => image.status === "failed").length,
+            cacheHits,
+          },
           instruction: "Use the exact data URLs provided above in your img src attributes. Do not modify or shorten them.",
         };
       },

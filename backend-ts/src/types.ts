@@ -62,6 +62,7 @@ export type WsMessageType =
   | "thinking"
   | "assistant"
   | "toolStart"
+  | "toolProgress"
   | "toolResult"
   | "setCode"
   | "variantComplete"

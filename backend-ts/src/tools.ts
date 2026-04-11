@@ -24,10 +24,12 @@ export interface CreateToolsOptions {
     abortSignal?: AbortSignal;
   }) => Promise<string | null>;
   imageCache?: Map<string, string>;
+  openAiApiKey?: string;
+  openAiBaseUrl?: string | null;
 }
 
-function buildImageCacheKey(prompt: string) {
-  return `${IMAGE_GENERATION_MODEL}:${prompt.trim()}`;
+function buildImageCacheKey(provider: string, prompt: string) {
+  return `${provider}:${prompt.trim()}`;
 }
 
 async function generateImageWithGemini({
@@ -58,6 +60,58 @@ async function generateImageWithGemini({
   }
 
   return null;
+}
+
+function buildOpenAiImageEndpoint(baseUrl?: string | null) {
+  if (!baseUrl) {
+    return "https://api.openai.com/v1/images/generations";
+  }
+
+  const trimmed = baseUrl.replace(/\/$/, "");
+  if (trimmed.endsWith("/v1")) {
+    return `${trimmed}/images/generations`;
+  }
+  return `${trimmed}/v1/images/generations`;
+}
+
+async function generateImageWithOpenAi({
+  prompt,
+  apiKey,
+  baseUrl,
+  abortSignal,
+}: {
+  prompt: string;
+  apiKey: string;
+  baseUrl?: string | null;
+  abortSignal?: AbortSignal;
+}) {
+  const response = await fetch(buildOpenAiImageEndpoint(baseUrl), {
+    method: "POST",
+    signal: abortSignal,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "dall-e-3",
+      prompt,
+      size: "1024x1024",
+      quality: "standard",
+      style: "natural",
+      n: 1,
+      response_format: "url",
+    }),
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`OpenAI image generation failed: ${response.status} ${message}`);
+  }
+
+  const data = (await response.json()) as {
+    data?: Array<{ url?: string | null }>;
+  };
+  return data.data?.[0]?.url || null;
 }
 
 async function mapWithConcurrency<TInput, TOutput>(
@@ -171,7 +225,9 @@ export function createTools(
     }),
   };
 
-  if (imageGenerationEnabled && geminiApiKey) {
+  const hasImageProvider = Boolean(geminiApiKey || options.openAiApiKey);
+
+  if (imageGenerationEnabled && hasImageProvider) {
     tools.generate_images = tool({
       description:
         "Generate image URLs from prompts. Use to replace placeholder images. You can pass multiple prompts at once.",
@@ -199,13 +255,24 @@ export function createTools(
         }
 
         const imageCache = options.imageCache ?? sharedGeneratedImageCache;
+        const providerKey = options.openAiApiKey
+          ? "openai:dall-e-3"
+          : `gemini:${IMAGE_GENERATION_MODEL}`;
         const imageGenerator =
           options.imageGenerator ??
-          ((input: { prompt: string }) =>
-            generateImageWithGemini({
-              prompt: input.prompt,
-              apiKey: geminiApiKey,
-            }));
+          (options.openAiApiKey
+            ? ((input: { prompt: string; abortSignal?: AbortSignal }) =>
+                generateImageWithOpenAi({
+                  prompt: input.prompt,
+                  apiKey: options.openAiApiKey!,
+                  baseUrl: options.openAiBaseUrl,
+                  abortSignal: input.abortSignal,
+                }))
+            : ((input: { prompt: string }) =>
+                generateImageWithGemini({
+                  prompt: input.prompt,
+                  apiKey: geminiApiKey,
+                })));
 
         const uniquePrompts = [...new Set(normalizedPrompts)];
         const results = new Map<
@@ -227,7 +294,7 @@ export function createTools(
           uniquePrompts,
           DEFAULT_IMAGE_GENERATION_CONCURRENCY,
           async (prompt) => {
-            const cacheKey = buildImageCacheKey(prompt);
+            const cacheKey = buildImageCacheKey(providerKey, prompt);
             const cachedUrl = imageCache.get(cacheKey);
 
             if (cachedUrl) {

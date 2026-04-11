@@ -328,41 +328,46 @@ async function handleGeneration(
           continue;
         }
 
-        broadcastTaskMessage(task, {
-          type: "status",
-          value: "Evaluating visual fidelity...",
-          variantIndex: index,
-        });
+        const shouldEvaluate =
+          strategy.visualEvaluationMode === "always" || attemptIndex > 0;
 
-        try {
-          const evaluation = await evaluateVisualFidelity(request, result);
-          if (evaluation) {
-            const scorePercent = (evaluation.score * 100).toFixed(1);
-            if (!evaluation.accepted) {
-              lastError = evaluation.summary;
-              feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
+        if (shouldEvaluate) {
+          broadcastTaskMessage(task, {
+            type: "status",
+            value: "Evaluating visual fidelity...",
+            variantIndex: index,
+          });
+
+          try {
+            const evaluation = await evaluateVisualFidelity(request, result);
+            if (evaluation) {
+              const scorePercent = (evaluation.score * 100).toFixed(1);
+              if (!evaluation.accepted) {
+                lastError = evaluation.summary;
+                feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
+                broadcastTaskMessage(task, {
+                  type: "status",
+                  value: `Visual score ${scorePercent}%, refining...`,
+                  variantIndex: index,
+                });
+                console.warn(
+                  `[TASK] visual eval rejected taskId=${task.id} variant=${index} score=${evaluation.score.toFixed(4)}`,
+                );
+                continue;
+              }
+
               broadcastTaskMessage(task, {
                 type: "status",
-                value: `Visual score ${scorePercent}%, refining...`,
+                value: `Visual score ${scorePercent}%, accepted.`,
                 variantIndex: index,
               });
-              console.warn(
-                `[TASK] visual eval rejected taskId=${task.id} variant=${index} score=${evaluation.score.toFixed(4)}`,
-              );
-              continue;
             }
-
-            broadcastTaskMessage(task, {
-              type: "status",
-              value: `Visual score ${scorePercent}%, accepted.`,
-              variantIndex: index,
-            });
+          } catch (error: any) {
+            const errorMsg = error?.message || String(error);
+            console.error(
+              `[TASK] visual eval failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
+            );
           }
-        } catch (error: any) {
-          const errorMsg = error?.message || String(error);
-          console.error(
-            `[TASK] visual eval failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
-          );
         }
 
         broadcastTaskMessage(task, {

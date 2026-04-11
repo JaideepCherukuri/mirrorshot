@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("simple screenshot create uses one visible variant with fallback escalation", async () => {
+test("simple screenshot create uses two fast visible variants and skips first-pass visual eval", async () => {
   const { deriveGenerationStrategy } = await import("../dist/policy.js");
 
   const strategy = deriveGenerationStrategy({
@@ -13,10 +13,12 @@ test("simple screenshot create uses one visible variant with fallback escalation
   });
 
   assert.equal(strategy.kind, "simple-clone");
-  assert.equal(strategy.variantPlans.length, 1);
-  assert.equal(strategy.variantPlans[0].attempts.length, 2);
+  assert.equal(strategy.variantPlans.length, 2);
+  assert.equal(strategy.variantPlans[0].attempts.length, 1);
+  assert.equal(strategy.variantPlans[1].attempts.length, 1);
   assert.match(strategy.variantPlans[0].attempts[0].modelId, /flash-lite/);
-  assert.match(strategy.variantPlans[0].attempts[1].modelId, /pro/);
+  assert.match(strategy.variantPlans[1].attempts[0].modelId, /flash-lite/);
+  assert.equal(strategy.visualEvaluationMode, "retry-only");
 });
 
 test("video clone uses two visible variants and higher effort", async () => {

@@ -103,7 +103,14 @@ function sanitizeToolOutput(toolName: string, output: unknown) {
             prompt: typeof next.prompt === "string" ? next.prompt : "",
             status: next.status,
             cached: next.cached === true,
-            asset: rawUrl ? summarizeDataUrl(rawUrl) : null,
+            url:
+              rawUrl && /^https?:\/\//i.test(rawUrl)
+                ? rawUrl
+                : undefined,
+            asset:
+              rawUrl && !/^https?:\/\//i.test(rawUrl)
+                ? summarizeDataUrl(rawUrl)
+                : null,
           };
         })
       : [];
@@ -260,6 +267,10 @@ export async function runAgent(
 ): Promise<string> {
   const geminiApiKey =
     request.geminiApiKey || process.env.GEMINI_API_KEY || "";
+  const openAiApiKey =
+    request.openAiApiKey || process.env.OPENAI_API_KEY || "";
+  const openAiBaseUrl =
+    request.openAiBaseURL || process.env.OPENAI_BASE_URL || null;
 
   // Create Gemini provider
   const google = createGoogleGenerativeAI({
@@ -298,6 +309,8 @@ export async function runAgent(
           variantIndex: callbacks.variantIndex,
         });
       },
+      openAiApiKey,
+      openAiBaseUrl,
     },
   );
 

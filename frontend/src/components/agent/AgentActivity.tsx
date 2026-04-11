@@ -269,7 +269,14 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
               {images.map((item, index) => (
                 <div key={`${item.prompt}-${index}`} className="flex gap-3 py-2">
                   <div className="w-1/2 shrink-0">
-                    {item.asset ? (
+                    {item.url ? (
+                      <img
+                        src={item.url}
+                        alt={item.prompt || `Generated image ${index + 1}`}
+                        className="w-full rounded object-cover"
+                        loading="lazy"
+                      />
+                    ) : item.asset ? (
                       <div className="rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/60 p-3 text-xs text-gray-500 dark:text-gray-300">
                         <div>{item.status === "generated" ? "Generated asset" : "Failed"}</div>
                         {item.asset.mimeType && <div className="mt-1">{item.asset.mimeType}</div>}

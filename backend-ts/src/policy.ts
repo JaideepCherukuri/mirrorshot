@@ -20,6 +20,7 @@ export interface VariantExecutionPlan {
 export interface GenerationStrategy {
   kind: "simple-clone" | "guided-clone" | "complex-clone";
   variantPlans: VariantExecutionPlan[];
+  visualEvaluationMode: "retry-only" | "always";
 }
 
 function cloneModel(
@@ -82,15 +83,22 @@ export function deriveGenerationStrategy(
               maxStepCount: 2,
               maxOutputTokens: 24576,
             }),
-            cloneModel(PRO, {
+          ],
+        },
+        {
+          displayName: `${FLASH.displayName} Plus`,
+          attempts: [
+            cloneModel(FLASH, {
+              displayName: `${FLASH.displayName} Plus`,
               thinkingBudget: 2048,
-              maxToolTurns: 6,
+              maxToolTurns: 5,
               maxStepCount: 3,
-              maxOutputTokens: 32768,
+              maxOutputTokens: 28672,
             }),
           ],
         },
       ],
+      visualEvaluationMode: "retry-only",
     };
   }
 
@@ -124,6 +132,7 @@ export function deriveGenerationStrategy(
           ],
         },
       ],
+      visualEvaluationMode: "always",
     };
   }
 
@@ -165,6 +174,7 @@ export function deriveGenerationStrategy(
           ],
         },
       ],
+      visualEvaluationMode: "always",
     };
   }
 
@@ -187,6 +197,7 @@ export function deriveGenerationStrategy(
         ],
       },
     ],
+    visualEvaluationMode: "always",
   };
 }
 

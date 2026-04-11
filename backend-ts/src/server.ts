@@ -328,10 +328,13 @@ async function handleGeneration(
           continue;
         }
 
-        const shouldEvaluate =
-          strategy.visualEvaluationMode === "always" || attemptIndex > 0;
+        const useFastFirstPass =
+          strategy.visualEvaluationMode === "fast-first-pass" &&
+          attemptIndex === 0;
+        let acceptedByFastEval = false;
+        let forceFullEvaluation = false;
 
-        if (shouldEvaluate) {
+        if (useFastFirstPass) {
           broadcastTaskMessage(task, {
             type: "status",
             value: "Evaluating visual fidelity...",
@@ -339,7 +342,52 @@ async function handleGeneration(
           });
 
           try {
-            const evaluation = await evaluateVisualFidelity(request, result);
+            const quickEvaluation = await evaluateVisualFidelity(request, result, {
+              profile: "fast",
+            });
+            if (quickEvaluation?.accepted) {
+              acceptedByFastEval = true;
+              const scorePercent = (quickEvaluation.score * 100).toFixed(1);
+              broadcastTaskMessage(task, {
+                type: "status",
+                value: `Visual score ${scorePercent}%, accepted.`,
+                variantIndex: index,
+              });
+            } else if (quickEvaluation) {
+              forceFullEvaluation = true;
+              const scorePercent = (quickEvaluation.score * 100).toFixed(1);
+              broadcastTaskMessage(task, {
+                type: "status",
+                value: `Fast visual score ${scorePercent}%, running full check...`,
+                variantIndex: index,
+              });
+            }
+          } catch (error: any) {
+            const errorMsg = error?.message || String(error);
+            forceFullEvaluation = true;
+            console.error(
+              `[TASK] fast visual eval failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
+            );
+          }
+        }
+
+        const shouldRunFullEvaluation =
+          !acceptedByFastEval &&
+          (strategy.visualEvaluationMode === "always" ||
+            attemptIndex > 0 ||
+            forceFullEvaluation);
+
+        if (shouldRunFullEvaluation) {
+          broadcastTaskMessage(task, {
+            type: "status",
+            value: "Evaluating visual fidelity...",
+            variantIndex: index,
+          });
+
+          try {
+            const evaluation = await evaluateVisualFidelity(request, result, {
+              profile: "full",
+            });
             if (evaluation) {
               const scorePercent = (evaluation.score * 100).toFixed(1);
               if (!evaluation.accepted) {

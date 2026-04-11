@@ -6,21 +6,46 @@ import type { GenerationRequest } from "./types.js";
 const DEFAULT_VISUAL_SCORE_THRESHOLD = parseFloat(
   process.env.VISUAL_EVAL_MIN_SCORE || "0.78",
 );
+const FAST_VISUAL_SCORE_THRESHOLD = parseFloat(
+  process.env.FAST_VISUAL_EVAL_MIN_SCORE || "0.9",
+);
 const MAX_RENDER_DIMENSION = parseInt(
   process.env.VISUAL_EVAL_MAX_DIMENSION || "1600",
+  10,
+);
+const FAST_MAX_RENDER_DIMENSION = parseInt(
+  process.env.FAST_VISUAL_EVAL_MAX_DIMENSION || "900",
   10,
 );
 const MAX_RENDER_PIXELS = parseInt(
   process.env.VISUAL_EVAL_MAX_PIXELS || "2400000",
   10,
 );
+const FAST_MAX_RENDER_PIXELS = parseInt(
+  process.env.FAST_VISUAL_EVAL_MAX_PIXELS || "700000",
+  10,
+);
 const PAGE_SETTLE_MS = parseInt(process.env.VISUAL_EVAL_SETTLE_MS || "900", 10);
+const FAST_PAGE_SETTLE_MS = parseInt(
+  process.env.FAST_VISUAL_EVAL_SETTLE_MS || "150",
+  10,
+);
 const NAVIGATION_TIMEOUT_MS = parseInt(
   process.env.VISUAL_EVAL_TIMEOUT_MS || "20000",
   10,
 );
+const NETWORK_IDLE_MS = parseInt(
+  process.env.VISUAL_EVAL_NETWORK_IDLE_MS || "400",
+  10,
+);
+const FAST_NETWORK_IDLE_MS = parseInt(
+  process.env.FAST_VISUAL_EVAL_NETWORK_IDLE_MS || "120",
+  10,
+);
 
 let browserPromise: Promise<Browser> | null = null;
+
+export type VisualEvalProfile = "fast" | "full";
 
 export interface VisualEvaluationResult {
   applicable: boolean;
@@ -37,13 +62,42 @@ function clampDimension(value: number) {
   return Math.max(1, Math.round(value));
 }
 
-function normalizeViewport(width: number, height: number) {
+function getVisualProfileConfig(profile: VisualEvalProfile) {
+  if (profile === "fast") {
+    return {
+      scoreThreshold: FAST_VISUAL_SCORE_THRESHOLD,
+      maxDimension: FAST_MAX_RENDER_DIMENSION,
+      maxPixels: FAST_MAX_RENDER_PIXELS,
+      pageSettleMs: FAST_PAGE_SETTLE_MS,
+      networkIdleMs: FAST_NETWORK_IDLE_MS,
+    };
+  }
+
+  return {
+    scoreThreshold: DEFAULT_VISUAL_SCORE_THRESHOLD,
+    maxDimension: MAX_RENDER_DIMENSION,
+    maxPixels: MAX_RENDER_PIXELS,
+    pageSettleMs: PAGE_SETTLE_MS,
+    networkIdleMs: NETWORK_IDLE_MS,
+  };
+}
+
+export function getVisualScoreThreshold(profile: VisualEvalProfile) {
+  return getVisualProfileConfig(profile).scoreThreshold;
+}
+
+function normalizeViewport(
+  width: number,
+  height: number,
+  profile: VisualEvalProfile,
+) {
+  const config = getVisualProfileConfig(profile);
   const safeWidth = clampDimension(width);
   const safeHeight = clampDimension(height);
   const dimensionScale =
-    Math.min(1, MAX_RENDER_DIMENSION / Math.max(safeWidth, safeHeight)) || 1;
+    Math.min(1, config.maxDimension / Math.max(safeWidth, safeHeight)) || 1;
   const pixelScale =
-    Math.min(1, Math.sqrt(MAX_RENDER_PIXELS / (safeWidth * safeHeight))) || 1;
+    Math.min(1, Math.sqrt(config.maxPixels / (safeWidth * safeHeight))) || 1;
   const scale = Math.min(1, dimensionScale, pixelScale);
 
   return {
@@ -76,7 +130,12 @@ async function getBrowser() {
   return browserPromise;
 }
 
-async function waitForAssets(page: Awaited<ReturnType<Browser["newPage"]>>) {
+async function waitForAssets(
+  page: Awaited<ReturnType<Browser["newPage"]>>,
+  profile: VisualEvalProfile,
+) {
+  const config = getVisualProfileConfig(profile);
+
   await page.evaluate(async () => {
     const fontReady =
       "fonts" in document && document.fonts?.ready
@@ -107,16 +166,19 @@ async function waitForAssets(page: Awaited<ReturnType<Browser["newPage"]>>) {
   );
 
   await page.waitForNetworkIdle({
-    idleTime: 400,
+    idleTime: config.networkIdleMs,
     timeout: NAVIGATION_TIMEOUT_MS,
   });
 
-  if (PAGE_SETTLE_MS > 0) {
-    await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS));
+  if (config.pageSettleMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, config.pageSettleMs));
   }
 }
 
-async function renderSourceScreenshot(dataUrl: string) {
+async function renderSourceScreenshot(
+  dataUrl: string,
+  profile: VisualEvalProfile,
+) {
   const browser = await getBrowser();
   const page = await browser.newPage();
 
@@ -147,7 +209,11 @@ async function renderSourceScreenshot(dataUrl: string) {
         height: element.naturalHeight,
       };
     });
-    const viewport = normalizeViewport(rawViewport.width, rawViewport.height);
+    const viewport = normalizeViewport(
+      rawViewport.width,
+      rawViewport.height,
+      profile,
+    );
 
     await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
     await page.$eval(
@@ -176,7 +242,11 @@ async function renderSourceScreenshot(dataUrl: string) {
   }
 }
 
-async function renderCandidateScreenshot(code: string, viewport: { width: number; height: number }) {
+async function renderCandidateScreenshot(
+  code: string,
+  viewport: { width: number; height: number },
+  profile: VisualEvalProfile,
+) {
   const browser = await getBrowser();
   const page = await browser.newPage();
 
@@ -188,7 +258,7 @@ async function renderCandidateScreenshot(code: string, viewport: { width: number
       waitUntil: "networkidle0",
       timeout: NAVIGATION_TIMEOUT_MS,
     });
-    await waitForAssets(page);
+    await waitForAssets(page, profile);
 
     return (await page.screenshot({
       type: "png",
@@ -260,6 +330,10 @@ export function buildVisualCorrectionPrompt(result: VisualEvaluationResult) {
 export async function evaluateVisualFidelity(
   request: GenerationRequest,
   code: string,
+  options?: {
+    profile?: VisualEvalProfile;
+    threshold?: number;
+  },
 ): Promise<VisualEvaluationResult | null> {
   if (!shouldRunVisualEval(request)) {
     return null;
@@ -270,11 +344,17 @@ export async function evaluateVisualFidelity(
     return null;
   }
 
+  const profile = options?.profile || "full";
+  const config = getVisualProfileConfig(profile);
   const { buffer: sourceBuffer, viewport } =
-    await renderSourceScreenshot(sourceImage);
-  const candidateBuffer = await renderCandidateScreenshot(code, viewport);
+    await renderSourceScreenshot(sourceImage, profile);
+  const candidateBuffer = await renderCandidateScreenshot(
+    code,
+    viewport,
+    profile,
+  );
   const score = scorePngBuffers(sourceBuffer, candidateBuffer);
-  const accepted = score.score >= DEFAULT_VISUAL_SCORE_THRESHOLD;
+  const accepted = score.score >= (options?.threshold ?? config.scoreThreshold);
 
   return {
     applicable: true,

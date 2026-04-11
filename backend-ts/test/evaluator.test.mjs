@@ -54,3 +54,9 @@ test("visual scorer penalizes materially different images", async () => {
   assert.match(prompt, /visual fidelity score/i);
   assert.match(prompt, /layout geometry/i);
 });
+
+test("fast profile requires a stricter visual score than full profile", async () => {
+  const { getVisualScoreThreshold } = await import("../dist/evaluator.js");
+
+  assert.ok(getVisualScoreThreshold("fast") > getVisualScoreThreshold("full"));
+});

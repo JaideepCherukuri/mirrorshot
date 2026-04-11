@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("simple screenshot create uses two fast visible variants and skips first-pass visual eval", async () => {
+test("simple screenshot create uses pro-low and flash-high variants with fast-first evaluation", async () => {
   const { deriveGenerationStrategy } = await import("../dist/policy.js");
 
   const strategy = deriveGenerationStrategy({
@@ -16,9 +16,11 @@ test("simple screenshot create uses two fast visible variants and skips first-pa
   assert.equal(strategy.variantPlans.length, 2);
   assert.equal(strategy.variantPlans[0].attempts.length, 1);
   assert.equal(strategy.variantPlans[1].attempts.length, 1);
-  assert.match(strategy.variantPlans[0].attempts[0].modelId, /flash-lite/);
+  assert.match(strategy.variantPlans[0].attempts[0].modelId, /pro/);
   assert.match(strategy.variantPlans[1].attempts[0].modelId, /flash-lite/);
-  assert.equal(strategy.visualEvaluationMode, "retry-only");
+  assert.equal(strategy.variantPlans[0].attempts[0].thinkingBudget, 2048);
+  assert.equal(strategy.variantPlans[1].attempts[0].thinkingBudget, 4096);
+  assert.equal(strategy.visualEvaluationMode, "fast-first-pass");
 });
 
 test("video clone uses two visible variants and higher effort", async () => {

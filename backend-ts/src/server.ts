@@ -3,6 +3,10 @@ import { createServer, IncomingMessage, ServerResponse } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { runAgent } from "./agent.js";
 import {
+  buildVisualCorrectionPrompt,
+  evaluateVisualFidelity,
+} from "./evaluator.js";
+import {
   deriveGenerationStrategy,
   isAcceptableGenerationResult,
 } from "./policy.js";
@@ -198,6 +202,25 @@ function createLinkedAbortSignal(parent: AbortSignal, timeoutMs: number) {
   };
 }
 
+function appendAttemptGuidance(
+  request: GenerationRequest,
+  extraInstruction: string | null,
+): GenerationRequest {
+  if (!extraInstruction) {
+    return request;
+  }
+
+  return {
+    ...request,
+    prompt: {
+      ...request.prompt,
+      text: request.prompt.text
+        ? `${request.prompt.text}\n\n${extraInstruction}`
+        : extraInstruction,
+    },
+  };
+}
+
 async function handleGeneration(
   task: GenerationTask,
   request: GenerationRequest,
@@ -232,9 +255,11 @@ async function handleGeneration(
 
   const tasks = variants.map(async (variantPlan, index) => {
     let lastError: string | null = null;
+    let feedbackInstruction: string | null = null;
 
     for (let attemptIndex = 0; attemptIndex < variantPlan.attempts.length; attemptIndex++) {
       const attempt = variantPlan.attempts[attemptIndex];
+      const attemptRequest = appendAttemptGuidance(request, feedbackInstruction);
 
       try {
         if (attemptIndex > 0) {
@@ -250,7 +275,7 @@ async function handleGeneration(
         );
 
         const result = await runAgent(
-          request,
+          attemptRequest,
           attempt,
           {
             sendMessage: (msg) => broadcastTaskMessage(task, msg),
@@ -270,6 +295,43 @@ async function handleGeneration(
             `[TASK] variant result rejected taskId=${task.id} variant=${index} model=${attempt.modelId}`,
           );
           continue;
+        }
+
+        broadcastTaskMessage(task, {
+          type: "status",
+          value: "Evaluating visual fidelity...",
+          variantIndex: index,
+        });
+
+        try {
+          const evaluation = await evaluateVisualFidelity(request, result);
+          if (evaluation) {
+            const scorePercent = (evaluation.score * 100).toFixed(1);
+            if (!evaluation.accepted) {
+              lastError = evaluation.summary;
+              feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
+              broadcastTaskMessage(task, {
+                type: "status",
+                value: `Visual score ${scorePercent}%, refining...`,
+                variantIndex: index,
+              });
+              console.warn(
+                `[TASK] visual eval rejected taskId=${task.id} variant=${index} score=${evaluation.score.toFixed(4)}`,
+              );
+              continue;
+            }
+
+            broadcastTaskMessage(task, {
+              type: "status",
+              value: `Visual score ${scorePercent}%, accepted.`,
+              variantIndex: index,
+            });
+          }
+        } catch (error: any) {
+          const errorMsg = error?.message || String(error);
+          console.error(
+            `[TASK] visual eval failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
+          );
         }
 
         broadcastTaskMessage(task, {

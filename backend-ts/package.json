@@ -22,12 +22,16 @@
     "ai": "^6.0.158",
     "bcryptjs": "^3.0.3",
     "jsonwebtoken": "^9.0.3",
+    "pixelmatch": "^7.1.0",
+    "pngjs": "^7.0.0",
+    "puppeteer": "^24.40.0",
     "typescript": "^6.0.2",
     "ws": "^8.20.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
-    "@types/jsonwebtoken": "^9.0.10"
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/pngjs": "^6.0.5"
   }
 }

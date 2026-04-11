@@ -5,6 +5,7 @@ import {
   USER_CLOSE_WEB_SOCKET_CODE,
 } from "./constants";
 import { FullGenerationSettings } from "./types";
+import { useAuthStore } from "./lib/auth";
 
 const ERROR_MESSAGE =
   "Error generating code. Check the Developer Console AND the backend logs for details. Feel free to open a Github issue.";
@@ -55,8 +56,11 @@ export function generateCode(
   params: FullGenerationSettings,
   callbacks: CodeGenerationCallbacks
 ) {
-  const wsUrl = `${WS_BACKEND_URL}/generate-code`;
-  console.log("Connecting to backend @ ", wsUrl);
+  const token = useAuthStore.getState().token;
+  const wsUrl = token
+    ? `${WS_BACKEND_URL}/generate-code?token=${encodeURIComponent(token)}`
+    : `${WS_BACKEND_URL}/generate-code`;
+  console.log("Connecting to backend @ ", wsUrl.split("?")[0]);
 
   const ws = new WebSocket(wsUrl);
   wsRef.current = ws;

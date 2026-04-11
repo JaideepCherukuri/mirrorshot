@@ -54,7 +54,7 @@ def create_provider_session(
         if not gemini_api_key:
             raise Exception("Gemini API key is missing.")
 
-        client = genai.Client(api_key=gemini_api_key)
+        client = genai.Client(api_key=gemini_api_key, vertexai=False)
         return GeminiProviderSession(
             client=client,
             model=model,

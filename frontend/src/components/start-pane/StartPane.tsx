@@ -23,7 +23,15 @@ const StartPane: React.FC<Props> = ({
   setSettings,
 }) => {
   return (
-    <div className="flex flex-col justify-center items-center py-8">
+    <div className="flex flex-col justify-center items-center py-8 min-h-[80vh]">
+      <div className="mb-8 text-center">
+        <h1 className="text-3xl font-bold text-[#222222] dark:text-[#e8ecff] tracking-tight">
+          What would you like to build?
+        </h1>
+        <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          Upload a screenshot, enter a URL, or describe your idea
+        </p>
+      </div>
       <UnifiedInputPane
         doCreate={doCreate}
         doCreateFromText={doCreateFromText}

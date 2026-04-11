@@ -665,8 +665,21 @@ class ParameterExtractionMiddleware(Middleware):
         )
 
         # Log what we're generating
+        ep = context.extracted_params
+        prompt_text_len = len(ep.prompt.get("text", ""))
+        prompt_images = len(ep.prompt.get("images", []))
+        prompt_videos = len(ep.prompt.get("videos", []))
+        history_len = len(ep.history)
+        history_total_chars = sum(
+            len(h.get("text", "")) + sum(len(img) for img in h.get("images", []))
+            for h in ep.history
+        )
+        file_state_len = len(ep.file_state.get("content", "")) if ep.file_state else 0
         print(
-            f"Generating {context.extracted_params.stack} code in {context.extracted_params.input_mode} mode"
+            f"[REQUEST] type={ep.generation_type} mode={ep.input_mode} stack={ep.stack} "
+            f"prompt_text={prompt_text_len}chars images={prompt_images} videos={prompt_videos} "
+            f"history={history_len}msgs history_size={history_total_chars}chars "
+            f"file_state={file_state_len}chars"
         )
 
         await next_func()

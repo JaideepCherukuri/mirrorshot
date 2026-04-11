@@ -18,3 +18,7 @@ frontend/.env.local
 
 #Rodney
 .rodney
+.gstack/
+
+# Local service tooling state
+supabase/.temp/

@@ -38,7 +38,10 @@ interface Props {
 function PreviewPane({ settings, onOpenVersions }: Props) {
   const { appState } = useAppStore();
   const { inputMode, head, commits, setHead } = useProjectStore();
-  const [activeTab, setActiveTab] = useState("desktop");
+  // Default to mobile preview on small screens
+  const [activeTab, setActiveTab] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 1024 ? "mobile" : "desktop"
+  );
   const [desktopScale, setDesktopScale] = useState(1);
   const [desktopViewMode, setDesktopViewMode] = useState<"fit" | "actual">("fit");
 
@@ -76,7 +79,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
         onValueChange={setActiveTab}
         className="flex-1 flex flex-col min-h-0"
       >
-        <div className="relative flex items-center justify-between px-4 py-2 shrink-0 border-b border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950">
+        <div className="relative flex items-center justify-between px-4 py-2 shrink-0 border-b border-white/10 dark:border-white/5 bg-white/70 dark:bg-[#131b2b]/70 backdrop-blur-xl">
           <div className="flex items-center gap-2">
             <TabsList>
               <TabsTrigger value="desktop" title="Desktop" data-testid="tab-desktop">
@@ -93,20 +96,20 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
             {(activeTab === "desktop" || activeTab === "mobile") && (
               <div className="hidden sm:inline-flex items-center gap-2">
                 {activeTab === "desktop" && (
-                  <div className="inline-flex items-center rounded-lg bg-gray-100 p-1 dark:bg-zinc-800">
+                  <div className="inline-flex items-center rounded-lg bg-black/5 dark:bg-white/5 p-1">
                     <button
                       type="button"
                       onClick={() => setDesktopViewMode("fit")}
                       title="Scale down to fit the screen"
                       className={`rounded-md px-3 py-1.5 text-xs font-medium transition-all ${
                         desktopViewMode === "fit"
-                          ? "bg-white text-gray-900 shadow-sm dark:bg-zinc-600 dark:text-zinc-100"
-                          : "text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                          ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
+                          : "text-gray-500 hover:text-[#222222] dark:text-gray-400 dark:hover:text-[#e8ecff]"
                       }`}
                     >
                       Scale
                       {desktopScale < 1 && (
-                        <span className="ml-1 text-violet-600 dark:text-violet-300 font-bold">
+                        <span className="ml-1 text-[#155dfc] dark:text-blue-300 font-bold">
                           ({Math.round(desktopScale * 100)}%)
                         </span>
                       )}
@@ -117,8 +120,8 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                       title="View at original size (100%)"
                       className={`rounded-md px-3 py-1.5 text-xs font-medium transition-all ${
                         desktopViewMode === "actual"
-                          ? "bg-white text-gray-900 shadow-sm dark:bg-zinc-600 dark:text-zinc-100"
-                          : "text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                          ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
+                          : "text-gray-500 hover:text-[#222222] dark:text-gray-400 dark:hover:text-[#e8ecff]"
                       }`}
                     >
                       100%
@@ -140,13 +143,13 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
 
           {/* Version navigation */}
           {totalVersions > 0 && (
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 hidden md:flex items-center justify-center gap-1 bg-gray-100/50 dark:bg-zinc-800/50 rounded-full p-1 border border-gray-200/50 dark:border-zinc-700/50 backdrop-blur-sm">
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 hidden md:flex items-center justify-center gap-1 bg-black/5 dark:bg-white/5 rounded-full p-1 border border-white/10 dark:border-white/5 backdrop-blur-sm">
               <Button
                 onClick={() => canGoPrev && setHead(sortedCommits[currentVersionIndex - 1].hash)}
                 variant="ghost"
                 size="icon"
                 title="Previous version"
-                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-zinc-700 ${!canGoPrev ? "opacity-30 cursor-not-allowed" : ""}`}
+                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-[#222d41] ${!canGoPrev ? "opacity-30 cursor-not-allowed" : ""}`}
                 disabled={!canGoPrev}
               >
                 <LuChevronLeft className="w-3.5 h-3.5" />
@@ -156,11 +159,11 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                 className="flex items-center justify-center gap-2 px-1 cursor-pointer hover:opacity-70 transition-opacity w-32"
                 title="View all versions"
               >
-                <span className="text-xs font-semibold text-gray-700 dark:text-gray-200 leading-none">
+                <span className="text-xs font-semibold text-[#222222] dark:text-[#e8ecff] leading-none">
                   Version {currentVersionIndex + 1}
                 </span>
                 {currentVersionIndex === totalVersions - 1 && (
-                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300 leading-none flex items-center h-4">
+                  <span className="rounded-full bg-black/5 dark:bg-white/5 px-2 py-0.5 text-[10px] font-medium text-gray-700 dark:text-gray-300 leading-none flex items-center h-4">
                     Latest
                   </span>
                 )}
@@ -170,7 +173,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                 variant="ghost"
                 size="icon"
                 title="Next version"
-                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-zinc-700 ${!canGoNext ? "opacity-30 cursor-not-allowed" : ""}`}
+                className={`h-6 w-6 rounded-full hover:bg-white dark:hover:bg-[#222d41] ${!canGoNext ? "opacity-30 cursor-not-allowed" : ""}`}
                 disabled={!canGoNext}
               >
                 <LuChevronRight className="w-3.5 h-3.5" />

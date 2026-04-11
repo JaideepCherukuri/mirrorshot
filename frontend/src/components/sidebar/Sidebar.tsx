@@ -9,6 +9,7 @@ import { toast } from "react-hot-toast";
 import Variants from "../variants/Variants";
 import UpdateImageUpload, { UpdateImagePreview } from "../UpdateImageUpload";
 import AgentActivity from "../agent/AgentActivity";
+import ActivityFeed from "./ActivityFeed";
 import WorkingPulse from "../core/WorkingPulse";
 import ImageLightbox from "../ImageLightbox";
 import { Commit } from "../commits/types";
@@ -117,7 +118,7 @@ function Sidebar({
       try {
         if (updateImages.length >= MAX_UPDATE_IMAGES) {
           toast.error(
-            `You’ve reached the limit of ${MAX_UPDATE_IMAGES} reference images. Remove one to add another.`
+            `You've reached the limit of ${MAX_UPDATE_IMAGES} reference images. Remove one to add another.`
           );
           return;
         }
@@ -274,21 +275,21 @@ function Sidebar({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="shrink-0 border-b border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-4 py-2">
+      <div className="shrink-0 border-b border-white/10 dark:border-white/5 bg-white/40 dark:bg-[#131b2b]/40 backdrop-blur-lg px-4 py-2">
         <Variants />
       </div>
 
       {/* Scrollable content */}
       <div
         ref={middlePaneRef}
-        className="flex-1 min-h-0 overflow-y-auto sidebar-scrollbar-stable px-6 pt-4"
+        className="flex-1 min-h-0 overflow-y-auto eigent-scrollbar px-6 pt-4"
       >
         {latestChangeSummary && (
           <div className="mb-4 flex flex-col items-end">
-            <div className="inline-block max-w-[85%] rounded-2xl rounded-br-md bg-violet-100 px-4 py-2.5 dark:bg-violet-900/30">
+            <div className="inline-block max-w-[85%] rounded-2xl rounded-br-md bg-[#155dfc]/10 dark:bg-[#155dfc]/15 px-4 py-2.5 border border-[#155dfc]/10 dark:border-[#155dfc]/20">
               <p
                 ref={promptTextRef}
-                className={`text-[13px] text-violet-950 dark:text-violet-100 break-words whitespace-pre-wrap ${
+                className={`text-[13px] text-[#222222] dark:text-[#f4f6ff] break-words whitespace-pre-wrap ${
                   !isPromptExpanded ? "line-clamp-[10]" : ""
                 }`}
               >
@@ -296,9 +297,9 @@ function Sidebar({
               </p>
               {selectedElementTag && (
                 <div className="mt-1.5 flex items-center gap-1.5">
-                  <LuMousePointerClick className="w-3 h-3 text-violet-500 dark:text-violet-400" />
-                  <span className="text-[11px] text-violet-600 dark:text-violet-300">
-                    Selected: <code className="font-mono text-[10px] bg-violet-200/60 dark:bg-violet-800/50 px-1 py-0.5 rounded">&lt;{selectedElementTag}&gt;</code>
+                  <LuMousePointerClick className="w-3 h-3 text-[#155dfc]" />
+                  <span className="text-[11px] text-[#155dfc] dark:text-blue-300">
+                    Selected: <code className="font-mono text-[10px] bg-[#155dfc]/10 dark:bg-[#155dfc]/20 px-1 py-0.5 rounded">&lt;{selectedElementTag}&gt;</code>
                   </span>
                 </div>
               )}
@@ -306,7 +307,7 @@ function Sidebar({
                 <div className="flex justify-end mt-1.5">
                   <button
                     onClick={() => setIsPromptExpanded(!isPromptExpanded)}
-                    className="text-[11px] font-medium text-gray-600 bg-white/70 hover:bg-white dark:text-gray-300 dark:bg-zinc-800/70 dark:hover:bg-zinc-800 px-2 py-0.5 rounded-full transition-colors shadow-sm"
+                    className="text-[11px] font-medium text-gray-600 bg-white/70 hover:bg-white dark:text-gray-300 dark:bg-white/5 dark:hover:bg-white/10 px-2 py-0.5 rounded-full transition-colors"
                   >
                     {isPromptExpanded ? "less" : "more"}
                   </button>
@@ -319,7 +320,7 @@ function Sidebar({
                     <button
                       key={`${image.slice(0, 40)}-${index}`}
                       onClick={() => setLightboxImage(image)}
-                      className="shrink-0 cursor-zoom-in rounded-lg border border-gray-200 bg-white p-1 dark:border-zinc-700 dark:bg-zinc-900 hover:border-violet-300 dark:hover:border-violet-500 transition-colors"
+                      className="shrink-0 cursor-zoom-in rounded-xl border border-white/10 dark:border-white/5 bg-white/50 dark:bg-[#1b2435]/50 p-1 hover:border-[#155dfc]/30 dark:hover:border-[#155dfc]/30 transition-colors"
                     >
                       <img
                         src={image}
@@ -337,7 +338,7 @@ function Sidebar({
                     <video
                       key={`${video.slice(0, 40)}-${index}`}
                       src={video}
-                      className="w-full rounded-lg border border-gray-200 dark:border-zinc-700"
+                      className="w-full rounded-xl border border-white/10 dark:border-white/5"
                       controls
                       preload="metadata"
                     />
@@ -348,13 +349,13 @@ function Sidebar({
         )}
 
         {showWorkingIndicator && (
-          <div className="working-indicator-bg mb-3 rounded-xl border border-violet-200 dark:border-violet-800 px-3 py-2 transition-all duration-500">
+          <div className="working-indicator-bg mb-3 rounded-xl border border-[#9333ea]/20 dark:border-[#9333ea]/30 px-3 py-2 transition-all duration-500 backdrop-blur-sm">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+              <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-[#f4f6ff]">
                 <WorkingPulse />
                 <span>Working...</span>
               </div>
-              <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">
+              <div className="text-xs font-semibold text-[#222222] dark:text-[#e8ecff]">
                 Time so far {elapsedSeconds ? `${elapsedSeconds}s` : "--"}
               </div>
             </div>
@@ -367,14 +368,14 @@ function Sidebar({
           !isSelectedVariantComplete &&
           !isSelectedVariantError &&
           isSlowGeminiModel(selectedVariant?.model) && (
-          <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+          <div className="mb-3 rounded-xl border border-amber-200/50 bg-amber-50/50 dark:border-amber-800/50 dark:bg-amber-900/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 backdrop-blur-sm">
             Slow, high quality model. May take 5-10 mins on some images/videos.
           </div>
         )}
 
         {isViewingOlderVersion && currentVersionNumber !== null ? (
           <div className="mb-4 flex flex-col items-center py-6">
-            <p className="text-2xl font-semibold text-gray-900 dark:text-zinc-100">
+            <p className="text-2xl font-semibold text-[#222222] dark:text-[#e8ecff]">
               Version {currentVersionNumber}
             </p>
             <p className="mt-1 text-sm text-gray-400 dark:text-gray-500">
@@ -383,13 +384,13 @@ function Sidebar({
             <div className="mt-4 flex gap-2">
               <button
                 onClick={onOpenVersions}
-                className="rounded-lg border border-gray-300 dark:border-zinc-600 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors"
+                className="rounded-xl border border-white/10 dark:border-white/5 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
               >
                 All versions
               </button>
               <button
                 onClick={() => latestCommitHash && setHead(latestCommitHash)}
-                className="rounded-lg bg-gray-900 dark:bg-white px-4 py-2 text-sm font-medium text-white dark:text-black hover:bg-black dark:hover:bg-gray-200 transition-colors"
+                className="rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-medium text-white hover:bg-[#155dfc]/90 transition-colors"
               >
                 View latest
               </button>
@@ -414,7 +415,7 @@ function Sidebar({
           <div className="flex justify-end mb-3">
             <button
               onClick={regenerate}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 border border-white/10 dark:border-white/5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
             >
               <LuRefreshCw className="w-3.5 h-3.5" />
               Retry
@@ -422,12 +423,15 @@ function Sidebar({
           </div>
         )}
 
+        {/* Streaming Activity Feed */}
+        {appState === AppState.CODING && <ActivityFeed />}
+
         {/* Show cancel button when coding */}
         {appState === AppState.CODING && !isSelectedVariantComplete && (
-          <div className="flex w-full">
+          <div className="flex w-full mt-2">
             <Button
               onClick={cancelCodeGeneration}
-              className="w-full dark:text-white dark:bg-gray-700"
+              className="w-full rounded-xl dark:text-[#f4f6ff] dark:bg-[#222d41] hover:dark:bg-[#222d41]/80"
             >
               Cancel All Generations
             </Button>
@@ -436,14 +440,14 @@ function Sidebar({
 
         {/* Show error message when selected option has an error */}
         {isSelectedVariantError && (
-          <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-md p-3 mb-2">
-            <div className="text-red-800 dark:text-red-200 text-sm">
+          <div className="bg-[#e7000b]/5 dark:bg-[#e7000b]/10 border border-[#e7000b]/20 dark:border-[#e7000b]/30 rounded-xl p-3 mb-2">
+            <div className="text-[#e7000b] dark:text-red-200 text-sm">
               <div className="font-medium mb-1">
                 This option failed to generate because
               </div>
               {selectedVariantErrorMessage && (
                 <div className="mb-2">
-                  <div className="text-red-700 dark:text-red-300 bg-red-100 dark:bg-red-900/40 border border-red-300 dark:border-red-700 rounded px-2 py-1 text-xs font-mono break-words">
+                  <div className="text-[#e7000b] dark:text-red-300 bg-[#e7000b]/5 dark:bg-[#e7000b]/10 border border-[#e7000b]/10 dark:border-[#e7000b]/20 rounded-lg px-2 py-1 text-xs font-mono break-words">
                     {selectedVariantErrorMessage.length > 200 && !isErrorExpanded
                       ? `${selectedVariantErrorMessage.slice(0, 200)}...`
                       : selectedVariantErrorMessage}
@@ -451,7 +455,7 @@ function Sidebar({
                   {selectedVariantErrorMessage.length > 200 && (
                     <button
                       onClick={() => setIsErrorExpanded(!isErrorExpanded)}
-                      className="text-red-600 dark:text-red-400 text-xs underline mt-1 hover:text-red-800 dark:hover:text-red-300"
+                      className="text-[#e7000b] dark:text-red-400 text-xs underline mt-1 hover:text-red-800 dark:hover:text-red-300"
                     >
                       {isErrorExpanded ? "Show less" : "Show more"}
                     </button>
@@ -472,7 +476,7 @@ function Sidebar({
       {(appState === AppState.CODE_READY || isSelectedVariantComplete) &&
         !isSelectedVariantError && (
           <div
-            className="shrink-0 border-t border-gray-200 bg-gray-50 dark:border-zinc-800 dark:bg-zinc-900 px-4 py-4"
+            className="shrink-0 border-t border-white/10 dark:border-white/5 bg-white/30 dark:bg-[#131b2b]/30 backdrop-blur-lg px-4 py-4"
             onDragEnter={() => setIsDragging(true)}
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -486,11 +490,11 @@ function Sidebar({
             {inSelectAndEditMode && (
               <div className="mb-2">
                 {selectedElement ? (
-                  <div className="flex items-center justify-between rounded-xl border border-violet-300 dark:border-violet-600 bg-violet-50 dark:bg-violet-900/20 px-3 py-2">
+                  <div className="flex items-center justify-between rounded-xl border border-[#9333ea]/20 dark:border-[#9333ea]/30 bg-[#9333ea]/5 dark:bg-[#9333ea]/10 px-3 py-2 backdrop-blur-sm">
                     <div className="flex items-center gap-2 min-w-0">
-                      <LuMousePointerClick className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-                      <span className="text-sm text-violet-700 dark:text-violet-300 truncate">
-                        Selected: <code className="font-mono text-xs bg-violet-100 dark:bg-violet-800/50 px-1.5 py-0.5 rounded">&lt;{selectedElement.tagName.toLowerCase()}&gt;</code>
+                      <LuMousePointerClick className="w-3.5 h-3.5 text-[#9333ea] shrink-0" />
+                      <span className="text-sm text-[#9333ea] dark:text-purple-300 truncate">
+                        Selected: <code className="font-mono text-xs bg-[#9333ea]/10 dark:bg-[#9333ea]/20 px-1.5 py-0.5 rounded">&lt;{selectedElement.tagName.toLowerCase()}&gt;</code>
                       </span>
                     </div>
                     <button
@@ -498,21 +502,21 @@ function Sidebar({
                         removeHighlight(selectedElement);
                         setSelectedElement(null);
                       }}
-                      className="shrink-0 ml-3 p-0.5 text-violet-400 hover:text-violet-700 dark:hover:text-violet-200 transition-colors"
+                      className="shrink-0 ml-3 p-0.5 text-[#9333ea]/60 hover:text-[#9333ea] transition-colors"
                       title="Clear selection"
                     >
                       <LuX className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between rounded-xl border border-violet-200 dark:border-violet-700 bg-violet-50 dark:bg-violet-900/20 px-3 py-2">
+                  <div className="flex items-center justify-between rounded-xl border border-[#9333ea]/20 dark:border-[#9333ea]/30 bg-[#9333ea]/5 dark:bg-[#9333ea]/10 px-3 py-2 backdrop-blur-sm">
                     <div className="flex items-center gap-2">
-                      <LuMousePointerClick className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
-                      <span className="text-sm font-medium text-violet-700 dark:text-violet-300">Click an element to edit it</span>
+                      <LuMousePointerClick className="w-3.5 h-3.5 text-[#9333ea] shrink-0" />
+                      <span className="text-sm font-medium text-[#9333ea] dark:text-purple-300">Click an element to edit it</span>
                     </div>
                     <button
                       onClick={toggleInSelectAndEditMode}
-                      className="shrink-0 ml-3 text-sm text-violet-500 dark:text-violet-400 hover:text-violet-800 dark:hover:text-violet-200 transition-colors"
+                      className="shrink-0 ml-3 text-sm text-[#9333ea]/60 hover:text-[#9333ea] transition-colors"
                     >
                       Exit
                     </button>
@@ -520,7 +524,7 @@ function Sidebar({
                 )}
               </div>
             )}
-            <div className="relative w-full overflow-hidden rounded-2xl border-2 border-violet-300 bg-white transition-all focus-within:border-violet-500 dark:border-violet-500/50 dark:bg-zinc-900 dark:focus-within:border-violet-400">
+            <div className="relative w-full overflow-hidden rounded-2xl border border-[#155dfc]/20 dark:border-[#155dfc]/30 bg-white/50 dark:bg-[#1b2435]/50 backdrop-blur-lg transition-all focus-within:border-[#155dfc]/50 dark:focus-within:border-[#155dfc]/40 focus-within:shadow-[0_0_0_3px_rgba(21,93,252,0.1)]">
               <UpdateImagePreview
                 updateImages={updateImages}
                 setUpdateImages={setUpdateImages}
@@ -545,7 +549,7 @@ function Sidebar({
                 value={updateInstruction}
                 data-testid="update-input"
                 rows={1}
-                className="max-h-40 w-full resize-none border-0 bg-transparent px-4 pt-4 pb-6 text-[15px] leading-6 text-gray-800 placeholder:text-gray-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                className="max-h-40 w-full resize-none border-0 bg-transparent px-4 pt-4 pb-6 text-[15px] leading-6 text-[#222222] dark:text-[#f4f6ff] placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none"
               />
               <div className="flex items-center justify-between px-3 pb-3">
                 <div className="flex items-center gap-1">
@@ -558,8 +562,8 @@ function Sidebar({
                       onClick={toggleInSelectAndEditMode}
                       className={`rounded-lg p-2 transition-colors ${
                         inSelectAndEditMode
-                          ? "bg-violet-100 text-violet-600 dark:bg-violet-900/30 dark:text-violet-400"
-                          : "text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-300"
+                          ? "bg-[#9333ea]/10 text-[#9333ea]"
+                          : "text-gray-400 hover:bg-black/5 hover:text-gray-600 dark:text-gray-500 dark:hover:bg-white/5 dark:hover:text-gray-300"
                       }`}
                       title={inSelectAndEditMode ? "Exit selection mode" : "Select an element in the preview to target your edit"}
                     >
@@ -572,8 +576,8 @@ function Sidebar({
                   disabled={!updateInstruction.trim()}
                   className={`rounded-xl p-2 transition-colors update-btn ${
                     updateInstruction.trim()
-                      ? "bg-violet-600 text-white hover:bg-violet-700 dark:bg-violet-500 dark:hover:bg-violet-400"
-                      : "cursor-not-allowed bg-gray-200 text-gray-400 dark:bg-zinc-700 dark:text-zinc-500"
+                      ? "bg-[#155dfc] text-white hover:bg-[#155dfc]/90"
+                      : "cursor-not-allowed bg-black/5 text-gray-400 dark:bg-white/5 dark:text-gray-500"
                   }`}
                   title="Send"
                 >
@@ -582,8 +586,8 @@ function Sidebar({
               </div>
 
               {isDragging && (
-                <div className="absolute inset-0 bg-blue-50/90 dark:bg-gray-800/90 border-2 border-dashed border-blue-400 dark:border-blue-600 rounded-xl flex items-center justify-center pointer-events-none z-10">
-                  <p className="text-blue-600 dark:text-blue-400 font-medium">Drop images here</p>
+                <div className="absolute inset-0 bg-[#155dfc]/5 dark:bg-[#155dfc]/10 border-2 border-dashed border-[#155dfc]/30 rounded-2xl flex items-center justify-center pointer-events-none z-10 backdrop-blur-sm">
+                  <p className="text-[#155dfc] font-medium">Drop images here</p>
                 </div>
               )}
             </div>

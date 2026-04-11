@@ -22,7 +22,7 @@ from agent.tools import CanonicalToolDefinition, ToolCall
 from llm import Llm
 
 
-DEFAULT_VIDEO_FPS = 10
+DEFAULT_VIDEO_FPS = 2
 
 
 def serialize_gemini_tools(tools: List[CanonicalToolDefinition]) -> List[types.Tool]:
@@ -46,6 +46,11 @@ def _get_gemini_api_model_name(model: Llm) -> str:
         Llm.GEMINI_3_1_PRO_PREVIEW_LOW,
     ]:
         return "gemini-3.1-pro-preview"
+    if model in [
+        Llm.GEMINI_3_1_FLASH_LITE_PREVIEW_HIGH,
+        Llm.GEMINI_3_1_FLASH_LITE_PREVIEW_MINIMAL,
+    ]:
+        return "gemini-3.1-flash-lite-preview"
     return model.value
 
 
@@ -53,13 +58,17 @@ def _get_thinking_level_for_model(model: Llm) -> str:
     if model in [
         Llm.GEMINI_3_FLASH_PREVIEW_HIGH,
         Llm.GEMINI_3_1_PRO_PREVIEW_HIGH,
+        Llm.GEMINI_3_1_FLASH_LITE_PREVIEW_HIGH,
     ]:
         return "high"
     if model == Llm.GEMINI_3_1_PRO_PREVIEW_LOW:
         return "low"
     if model == Llm.GEMINI_3_1_PRO_PREVIEW_MEDIUM:
         return "medium"
-    if model == Llm.GEMINI_3_FLASH_PREVIEW_MINIMAL:
+    if model in [
+        Llm.GEMINI_3_FLASH_PREVIEW_MINIMAL,
+        Llm.GEMINI_3_1_FLASH_LITE_PREVIEW_MINIMAL,
+    ]:
         return "minimal"
     return "high"
 
@@ -152,7 +161,7 @@ def _convert_message_to_gemini_content(
                     types.Part(
                         inline_data=types.Blob(data=media_bytes, mime_type=mime_type),
                         video_metadata=types.VideoMetadata(fps=DEFAULT_VIDEO_FPS),
-                        media_resolution=types.PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH,
+                        media_resolution=types.PartMediaResolutionLevel.MEDIA_RESOLUTION_MEDIUM,
                     )
                 )
                 continue
@@ -161,7 +170,7 @@ def _convert_message_to_gemini_content(
                 types.Part.from_bytes(
                     data=media_bytes,
                     mime_type=mime_type,
-                    media_resolution=types.PartMediaResolutionLevel.MEDIA_RESOLUTION_ULTRA_HIGH,
+                    media_resolution=types.PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH,
                 )
             )
             continue
@@ -275,21 +284,45 @@ class GeminiProviderSession(ProviderSession):
             _convert_message_to_gemini_content(msg) for msg in prompt_messages[1:]
         ]
 
+        # Debug: log input sizes to catch token bloat
+        sys_len = len(self._system_prompt)
+        content_sizes = []
+        for msg in prompt_messages[1:]:
+            content = msg.get("content", "")
+            if isinstance(content, str):
+                content_sizes.append(f"text:{len(content)}")
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        if part.get("type") == "text":
+                            content_sizes.append(f"text:{len(part.get('text', ''))}")
+                        elif part.get("type") == "image_url":
+                            url = part.get("image_url", {}).get("url", "")
+                            content_sizes.append(f"image:{len(url)}")
+        print(f"[GEMINI DEBUG] model={model.value} system_prompt={sys_len}chars messages={len(prompt_messages)-1} content_sizes={content_sizes}")
+
     async def stream_turn(self, on_event: EventSink) -> ProviderTurn:
         thinking_level = _get_thinking_level_for_model(self._model)
+        model_name = _get_gemini_api_model_name(self._model)
+
+        # Thinking + tools is incompatible: Gemini requires thought_signatures
+        # to be preserved in subsequent turns, but the thinking tokens bloat the
+        # context beyond 1M on complex generations. Disable thinking when tools
+        # are present; the models generate excellent code without it.
+        use_thinking = not self._tools
         config = types.GenerateContentConfig(
             temperature=1.0,
-            max_output_tokens=50000,
+            max_output_tokens=65536,
             system_instruction=self._system_prompt,
             thinking_config=types.ThinkingConfig(
-                thinking_level=cast(Any, thinking_level),
+                thinking_budget=32768,
                 include_thoughts=True,
-            ),
-            tools=self._tools,
+            ) if use_thinking else None,
+            tools=self._tools if self._tools else None,
         )
 
         stream = await self._client.aio.models.generate_content_stream(
-            model=_get_gemini_api_model_name(self._model),
+            model=model_name,
             contents=cast(Any, self._contents),
             config=config,
         )
@@ -332,10 +365,13 @@ class GeminiProviderSession(ProviderSession):
 
         tool_result_parts: List[types.Part] = []
         for executed in executed_tool_calls:
+            # Use summary instead of full result to avoid sending base64
+            # image data back to the model (which would blow up the context).
+            response_data = executed.result.summary or executed.result.result
             tool_result_parts.append(
                 types.Part.from_function_response(
                     name=executed.tool_call.name,
-                    response=executed.result.result,
+                    response=response_data,
                 )
             )
 

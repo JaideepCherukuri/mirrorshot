@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { ScreenRecorderState } from "../../types";
 import { blobToBase64DataUrl } from "./utils";
@@ -18,6 +18,22 @@ interface Props {
   setStack: (stack: Stack) => void;
 }
 
+function getSupportedMimeType(): string {
+  const types = [
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm",
+    "video/mp4;codecs=avc1",
+    "video/mp4",
+  ];
+  for (const type of types) {
+    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type)) {
+      return type;
+    }
+  }
+  return "video/webm";
+}
+
 function ScreenRecorder({
   screenRecorderState,
   setScreenRecorderState,
@@ -32,64 +48,131 @@ function ScreenRecorder({
   const [screenRecordingDataUrl, setScreenRecordingDataUrl] = useState<
     string | null
   >(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const startScreenRecording = async () => {
+    // Don't pre-check — just try calling getDisplayMedia directly.
+    // Feature detection can be wrong on mobile browsers.
     try {
-      // Get the screen recording stream
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: { echoCancellation: true },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const mediaDevices = navigator.mediaDevices as any;
+      if (!mediaDevices || !mediaDevices.getDisplayMedia) {
+        throw new DOMException(
+          "getDisplayMedia is not available",
+          "NotSupportedError"
+        );
+      }
+
+      const stream: MediaStream = await mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 30 },
+        },
+        audio: false,
       });
+
       setMediaStream(stream);
 
-      // TODO: Test across different browsers
-      // Create the media recorder
-      const options = { mimeType: "video/webm" };
-      const mediaRecorder = new MediaRecorder(stream, options);
-      setMediaRecorder(mediaRecorder);
+      const mimeType = getSupportedMimeType();
+      const recorder = new MediaRecorder(stream, { mimeType });
+      setMediaRecorder(recorder);
 
       const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e: BlobEvent) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
 
-      // Accumalate chunks as data is available
-      mediaRecorder.ondataavailable = (e: BlobEvent) => chunks.push(e.data);
+      recorder.onstop = async () => {
+        const rawBlob = new Blob(chunks, { type: mimeType });
 
-      // When media recorder is stopped, create a data URL
-      mediaRecorder.onstop = async () => {
-        // TODO: Do I need to fix duration if it's not a webm?
-        const completeBlob = await fixWebmDuration(
-          new Blob(chunks, {
-            type: options.mimeType,
-          })
-        );
+        let finalBlob: Blob;
+        if (mimeType.includes("webm")) {
+          try {
+            finalBlob = await fixWebmDuration(rawBlob);
+          } catch {
+            finalBlob = rawBlob;
+          }
+        } else {
+          finalBlob = rawBlob;
+        }
 
-        const dataUrl = await blobToBase64DataUrl(completeBlob);
-
+        const dataUrl = await blobToBase64DataUrl(finalBlob);
         setScreenRecordingDataUrl(dataUrl);
         setScreenRecorderState(ScreenRecorderState.FINISHED);
       };
 
-      // Start recording
-      mediaRecorder.start();
+      // Handle user stopping via system UI (Android "Stop sharing" button)
+      stream.getVideoTracks()[0].onended = () => {
+        if (recorder.state === "recording") {
+          recorder.stop();
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        setMediaRecorder(null);
+        setMediaStream(null);
+      };
+
+      recorder.start(1000);
       setScreenRecorderState(ScreenRecorderState.RECORDING);
-    } catch (error) {
-      toast.error("Could not start screen recording");
-      throw error;
+    } catch (error: unknown) {
+      const err = error as DOMException;
+      if (err.name === "NotAllowedError") {
+        toast.error(
+          "Permission denied. Please allow screen sharing when prompted.",
+          { duration: 5000 }
+        );
+      } else if (err.name === "NotSupportedError" || err.name === "NotFoundError") {
+        // Screen recording truly not available — prompt upload
+        toast.error(
+          "Screen recording not available on this browser. Use \"Upload Recording\" instead.",
+          { duration: 5000 }
+        );
+      } else {
+        toast.error(
+          "Could not start recording. Try \"Upload Recording\" instead.",
+          { duration: 4000 }
+        );
+      }
     }
   };
 
   const stopScreenRecording = () => {
-    // Stop the recorder
-    if (mediaRecorder) {
+    if (mediaRecorder && mediaRecorder.state === "recording") {
       mediaRecorder.stop();
       setMediaRecorder(null);
     }
 
-    // Stop the screen sharing stream
     if (mediaStream) {
-      mediaStream.getTracks().forEach((track) => {
-        track.stop();
-      });
+      mediaStream.getTracks().forEach((track) => track.stop());
+      setMediaStream(null);
     }
+  };
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("video/")) {
+      toast.error("Please select a video file.");
+      return;
+    }
+
+    // 200MB limit
+    if (file.size > 200 * 1024 * 1024) {
+      toast.error("Video file is too large. Please use a shorter recording (under 200MB).");
+      return;
+    }
+
+    try {
+      const dataUrl = await blobToBase64DataUrl(file);
+      setScreenRecordingDataUrl(dataUrl);
+      setScreenRecorderState(ScreenRecorderState.FINISHED);
+    } catch {
+      toast.error("Failed to process video. Please try again.");
+    }
+
+    // Reset input so the same file can be re-selected
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const kickoffGeneration = () => {
@@ -103,8 +186,29 @@ function ScreenRecorder({
 
   return (
     <div className="flex items-center justify-center my-3">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={handleVideoUpload}
+      />
+
       {screenRecorderState === ScreenRecorderState.INITIAL && (
-        <Button onClick={startScreenRecording}>Record Screen</Button>
+        <div className="flex flex-col items-center gap-y-3">
+          <div className="flex gap-x-3">
+            <Button onClick={startScreenRecording}>Record Screen</Button>
+            <Button
+              variant="secondary"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Upload Recording
+            </Button>
+          </div>
+          <p className="text-xs text-gray-500 dark:text-gray-400 text-center max-w-xs">
+            Record your screen directly, or upload a screen recording from your device.
+          </p>
+        </div>
       )}
 
       {screenRecorderState === ScreenRecorderState.RECORDING && (
@@ -120,22 +224,20 @@ function ScreenRecorder({
       {screenRecorderState === ScreenRecorderState.FINISHED && (
         <div className="flex items-center flex-col gap-y-4 w-full max-w-md">
           <div className="flex items-center mr-2 text-xl gap-x-1">
-            <span>Screen Recording Captured.</span>
+            <span>Recording Captured.</span>
           </div>
           {screenRecordingDataUrl && (
             <video
               muted
               autoPlay
               loop
+              playsInline
               className="w-full border border-gray-200 rounded-md"
               src={screenRecordingDataUrl}
             />
           )}
           <div className="w-full">
-            <OutputSettingsSection
-              stack={stack}
-              setStack={setStack}
-            />
+            <OutputSettingsSection stack={stack} setStack={setStack} />
           </div>
           <div className="flex gap-x-2 w-full">
             <Button
@@ -147,7 +249,9 @@ function ScreenRecorder({
             >
               Re-record
             </Button>
-            <Button className="flex-1" onClick={kickoffGeneration}>Generate</Button>
+            <Button className="flex-1" onClick={kickoffGeneration}>
+              Generate
+            </Button>
           </div>
         </div>
       )}

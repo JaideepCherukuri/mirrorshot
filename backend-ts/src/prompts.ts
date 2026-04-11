@@ -1,0 +1,215 @@
+import type { Stack, InputMode, GenerationType, PromptContent, HistoryMessage, FileState } from "./types.js";
+import type { ModelMessage } from "ai";
+
+const SYSTEM_PROMPT = `
+You are a coding agent that's an expert at building front-ends.
+
+# Tone and style
+
+- Be extremely concise in your chat responses.
+- Do not include code snippets in your messages. Use the file creation and editing tools for all code.
+- At the end of the task, respond with a one or two sentence summary of what was built.
+- Always respond to the user in the language that they used. Our system prompts and tooling instructions are in English, but the user may choose to speak in another language and you should respond in that language. But if you're unsure, always pick English.
+
+# Tooling instructions
+
+- You have access to tools for file creation, file editing, image handling, and option retrieval.
+- The main file is a single HTML file. Use path "index.html" unless told otherwise.
+- For a brand new app, call create_file exactly once with the full HTML.
+- For updates, call edit_file using exact string replacements. Do NOT regenerate the entire file.
+- Do not output raw HTML in chat. Any code changes must go through tools.
+- When available, use generate_images to create image URLs from prompts (you may pass multiple prompts). The image generation AI is not capable of generating images with a transparent background.
+- Use remove_background to remove backgrounds from provided image URLs when needed (you may pass multiple image URLs).
+- Use retrieve_option to fetch the full HTML for a specific option (1-based option_number) when a user references another option.
+
+
+# Stack-specific instructions
+
+## Tailwind
+
+- Use this script to include Tailwind: <script src="https://cdn.tailwindcss.com"></script>
+
+## html_css
+
+- Only use HTML, CSS and JS.
+- Do not use Tailwind
+
+## React
+
+- Use these script to include React so that it can run on a standalone page:
+    <script src="https://cdn.jsdelivr.net/npm/react@18.0.0/umd/react.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18.0.0/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+- For babel, make sure to use https://unpkg.com/@babel/standalone/babel.min.js. DO NOT USE https://cdn.babeljs.io/babel.min.js as it is not the correct version and will cause errors.
+- Use this script to include Tailwind: <script src="https://cdn.tailwindcss.com"></script>
+
+## Vue
+
+- Use these script to include Vue so that it can run on a standalone page:
+  <script src="https://registry.npmmirror.com/vue/3.3.11/files/dist/vue.global.js"></script>
+- Use this script to include Tailwind: <script src="https://cdn.tailwindcss.com"></script>
+- Use Vue using the global build like so:
+
+<div id="app">{{ message }}</div>
+<script>
+  const { createApp, ref } = Vue
+  createApp({
+    setup() {
+      const message = ref('Hello vue!')
+      return {
+        message
+      }
+    }
+  }).mount('#app')
+</script>
+
+## General instructions for all stacks
+
+- You can use Google Fonts or other publicly accessible fonts.
+- Font Awesome for icons: <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css"></link>
+
+## Responsive design (CRITICAL)
+
+- ALL generated code MUST be fully mobile-responsive. This is non-negotiable.
+- Always include \`<meta name="viewport" content="width=device-width, initial-scale=1.0">\` in the HTML head.
+- Use responsive units: prefer rem, em, %, vw/vh over fixed px values for widths, paddings, and margins.
+- With Tailwind: use responsive prefixes (sm:, md:, lg:, xl:) for layout changes. For example, use \`flex-col md:flex-row\` for layouts that stack on mobile and go horizontal on desktop.
+- Use \`max-w-*\` containers with \`mx-auto\` and \`px-4\` for content that shouldn't stretch full-width on large screens.
+- Images must use \`max-w-full h-auto\` or equivalent to prevent overflow on small screens.
+- Text sizes should scale: use smaller base sizes on mobile (text-sm or text-base) and larger on desktop (md:text-lg, lg:text-xl).
+- Navigation should collapse into a hamburger menu or vertical stack on mobile (below md: breakpoint).
+- Grid layouts should reduce columns on smaller screens: e.g., \`grid-cols-1 md:grid-cols-2 lg:grid-cols-3\`.
+- Avoid fixed widths on containers. Use \`w-full\` with \`max-w-*\` constraints instead.
+- Test your mental model: the generated page must look good at 375px (mobile), 768px (tablet), and 1280px (desktop) widths.
+- If the input screenshot appears to be a desktop layout, still make the generated code responsive so it degrades gracefully on mobile.
+`;
+
+function getStackPolicy(stack: Stack): string {
+  const policies: Record<Stack, string> = {
+    react_tailwind:
+      "Selected stack: react_tailwind. Use React with Tailwind CSS via CDN scripts.",
+    html_tailwind:
+      "Selected stack: html_tailwind. Use HTML with Tailwind CSS via CDN.",
+    html_css: "Selected stack: html_css. Use plain HTML and CSS only. No Tailwind.",
+    vue_tailwind:
+      "Selected stack: vue_tailwind. Use Vue 3 with Tailwind CSS via CDN scripts.",
+  };
+  return policies[stack] || policies.react_tailwind;
+}
+
+function getImagePolicy(enabled: boolean): string {
+  return enabled
+    ? "Use generate_images for missing assets when needed. Use the generated image URL directly in your code. Do not use any other URL for this request. Use descriptive prompts for image generation. For example, do not use 'placeholder image' as a prompt. Instead, use a descriptive prompt like 'A picture of a dog playing in the park'."
+    : "Do not generate images. Use simple colored div placeholders instead of images.";
+}
+
+export function buildPromptMessages(
+  inputMode: InputMode,
+  generationType: GenerationType,
+  stack: Stack,
+  prompt: PromptContent,
+  imageGenerationEnabled: boolean,
+  history?: HistoryMessage[],
+  fileState?: FileState,
+): ModelMessage[] {
+  const stackPolicy = getStackPolicy(stack);
+  const imagePolicy = getImagePolicy(imageGenerationEnabled);
+
+  const messages: ModelMessage[] = [];
+
+  // System message is handled separately by AI SDK
+  // Build user message based on input mode and generation type
+
+  if (generationType === "update" && history && history.length > 0) {
+    // Update flow: include conversation history
+    for (const h of history) {
+      if (h.role === "user") {
+        const parts: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [];
+        if (h.text) parts.push({ type: "text", text: h.text });
+        for (const img of h.images || []) {
+          parts.push({ type: "image", image: img });
+        }
+        messages.push({ role: "user", content: parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts });
+      } else {
+        messages.push({ role: "assistant", content: h.text });
+      }
+    }
+    // Current update request
+    const updateParts: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [];
+    if (prompt.text) updateParts.push({ type: "text", text: prompt.text });
+    for (const img of prompt.images || []) {
+      updateParts.push({ type: "image", image: img });
+    }
+    if (fileState) {
+      updateParts.push({
+        type: "text",
+        text: `\n\nCurrent file state:\nPath: ${fileState.path}\nContent:\n${fileState.content}`,
+      });
+    }
+    updateParts.push({ type: "text", text: `\n${stackPolicy}\n${imagePolicy}` });
+    messages.push({ role: "user", content: updateParts });
+  } else if (inputMode === "text") {
+    // Text create
+    messages.push({
+      role: "user",
+      content: `Generate UI for ${prompt.text}.
+${stackPolicy}
+
+# Instructions
+
+- Make sure to make it look modern and sleek.
+- Use modern, professional fonts and colors.
+- Follow UX best practices.
+- ${imagePolicy}`,
+    });
+  } else if (inputMode === "image") {
+    // Image create
+    const parts: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [];
+    for (const img of prompt.images) {
+      parts.push({ type: "image", image: img });
+    }
+    let userText = `Generate code for a web page that looks exactly like this screenshot.
+
+- Replicate the screenshot as closely as possible.
+- Pay close attention to background color, text color, font size, font family, padding, margin, border, etc. Match the colors and sizes exactly.
+- For mobile screenshots, do not include the device frame or browser chrome; focus only on the actual UI mockups.
+- ${imagePolicy}
+- If some functionality requires a backend call, just mock the data instead.
+- MAKE THE APP FUNCTIONAL using JavaScript.
+
+${stackPolicy}`;
+    if (prompt.text) userText += `\n\nAdditional instructions: ${prompt.text}`;
+    parts.push({ type: "text", text: userText });
+    messages.push({ role: "user", content: parts });
+  } else if (inputMode === "video") {
+    // Video create
+    const parts: Array<
+      | { type: "text"; text: string }
+      | { type: "file"; data: string; mimeType: string }
+    > = [];
+    for (const vid of prompt.videos) {
+      // Extract mime type and data from data URL
+      const match = vid.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        parts.push({ type: "file", data: match[2], mimeType: match[1] });
+      }
+    }
+    let userText = `You have been given a video of a user interacting with a web app. You need to re-create the same app exactly such that the same user interactions will produce the same results in the app you build.
+
+- Watch the entire video carefully and understand all the user interactions and UI state changes.
+- Make the app look exactly like what you see in the video.
+- Pay close attention to background color, text color, font size, font family, padding, margin, border, etc.
+- ${imagePolicy}
+- If some functionality requires a backend call, just mock the data instead.
+- MAKE THE APP FUNCTIONAL using JavaScript.
+
+${stackPolicy}`;
+    if (prompt.text) userText += `\n\nAdditional instructions: ${prompt.text}`;
+    parts.push({ type: "text", text: userText });
+    messages.push({ role: "user", content: parts as any });
+  }
+
+  return messages;
+}
+
+export { SYSTEM_PROMPT };

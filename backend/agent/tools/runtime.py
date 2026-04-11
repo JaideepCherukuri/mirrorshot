@@ -20,12 +20,14 @@ class AgentToolRuntime:
         should_generate_images: bool,
         openai_api_key: Optional[str],
         openai_base_url: Optional[str],
+        gemini_api_key: Optional[str] = None,
         option_codes: Optional[List[str]] = None,
     ):
         self.file_state = file_state
         self.should_generate_images = should_generate_images
         self.openai_api_key = openai_api_key
         self.openai_base_url = openai_base_url
+        self.gemini_api_key = gemini_api_key
         self.option_codes = option_codes or []
 
     async def execute(self, tool_call: ToolCall) -> ToolExecutionResult:
@@ -238,30 +240,28 @@ class AgentToolRuntime:
                 result={"error": "No valid prompts provided"},
                 summary={"error": "No valid prompts"},
             )
-        if REPLICATE_API_KEY:
-            model = "flux"
-            api_key = REPLICATE_API_KEY
+        if self.gemini_api_key:
+            model = "nano-banana-2"
+            api_key = self.gemini_api_key
             base_url = None
         else:
-            if not self.openai_api_key:
-                return ToolExecutionResult(
-                    ok=False,
-                    result={"error": "No API key available for image generation."},
-                    summary={"error": "Missing image generation API key"},
-                )
-            model = "dalle3"
-            api_key = self.openai_api_key
-            base_url = self.openai_base_url
+            return ToolExecutionResult(
+                ok=False,
+                result={"error": "No API key available for image generation."},
+                summary={"error": "Missing image generation API key"},
+            )
 
         generated = await process_tasks(unique_prompts, api_key, base_url, model)  # type: ignore
         merged_results = {
             prompt: url for prompt, url in zip(unique_prompts, generated)
         }
+        # Summary must NOT include base64 data URLs — they blow up the context
+        # when appended as tool results for subsequent turns.
         summary_items = [
             {
                 "prompt": prompt,
-                "url": url,
                 "status": "ok" if url else "error",
+                "url_type": "base64" if (url and url.startswith("data:")) else "url",
             }
             for prompt, url in merged_results.items()
         ]

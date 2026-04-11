@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { generateCode } from "./generateCode";
 import { AppState, AppTheme, EditorTheme, Settings } from "./types";
 import { IS_RUNNING_ON_CLOUD } from "./config";
-import { PicoBadge } from "./components/messages/PicoBadge";
 import { OnboardingNote } from "./components/messages/OnboardingNote";
 import { usePersistedState } from "./hooks/usePersistedState";
-import TermsOfServiceDialog from "./components/TermsOfServiceDialog";
+import { useAuthStore, initAuth } from "./lib/auth";
+import LoginDialog from "./components/auth/LoginDialog";
 import { USER_CLOSE_WEB_SOCKET_CODE } from "./constants";
 import toast from "react-hot-toast";
 import { nanoid } from "nanoid";
@@ -24,6 +24,7 @@ import {
 // import TipLink from "./components/messages/TipLink";
 import { useAppStore } from "./store/app-store";
 import { useProjectStore } from "./store/project-store";
+import { useActivityStore } from "./store/activity-store";
 import { removeHighlight } from "./components/select-and-edit/utils";
 import Sidebar from "./components/sidebar/Sidebar";
 import IconStrip from "./components/sidebar/IconStrip";
@@ -35,6 +36,13 @@ import { Commit } from "./components/commits/types";
 import { createCommit } from "./components/commits/utils";
 
 function App() {
+  // Auth
+  const { isLoggedIn, isLoading: authLoading } = useAuthStore();
+
+  useEffect(() => {
+    initAuth();
+  }, []);
+
   const {
     // Inputs
     inputMode,
@@ -89,7 +97,7 @@ function App() {
       screenshotOneApiKey: null,
       isImageGenerationEnabled: true,
       editorTheme: EditorTheme.COBALT,
-      generatedCodeConfig: Stack.HTML_TAILWIND,
+      generatedCodeConfig: Stack.REACT_TAILWIND,
       codeGenerationModel: CodeGenerationModel.CLAUDE_4_5_OPUS_2025_11_01,
       // Only relevant for hosted version
       isTermOfServiceAccepted: false,
@@ -108,9 +116,9 @@ function App() {
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [mobilePane, setMobilePane] = useState<"preview" | "chat">("preview");
+  const [mobilePane, setMobilePane] = useState<"preview" | "chat">("chat");
   const showSelectAndEditFeature =
-    settings.generatedCodeConfig === Stack.HTML_TAILWIND ||
+    settings.generatedCodeConfig === Stack.REACT_TAILWIND ||
     settings.generatedCodeConfig === Stack.HTML_CSS;
 
   // Indicate coding state using the browser tab's favicon and title
@@ -123,7 +131,7 @@ function App() {
     if (!settings.generatedCodeConfig) {
       setSettings((prev) => ({
         ...prev,
-        generatedCodeConfig: Stack.HTML_TAILWIND,
+        generatedCodeConfig: Stack.REACT_TAILWIND,
       }));
     }
   }, [settings.generatedCodeConfig, setSettings]);
@@ -161,6 +169,7 @@ function App() {
     setUpdateImages([]);
     disableInSelectAndEditMode();
     resetExecutionConsoles();
+    useActivityStore.getState().clearEvents();
 
     resetCommits();
     resetHead();
@@ -224,6 +233,9 @@ function App() {
   function doGenerateCode(params: GenerationRequest) {
     // Reset the execution console
     resetExecutionConsoles();
+
+    // Clear the activity feed for the new generation
+    useActivityStore.getState().clearEvents();
 
     // Set the app state to coding during generation
     setAppState(AppState.CODING);
@@ -312,6 +324,9 @@ function App() {
       });
     };
 
+    const activityThinkingIds: Record<number, string> = {};
+    const activityAssistantIds: Record<number, string> = {};
+
     generateCode(wsRef, updatedParams, {
       onChange: (token, variantIndex) => {
         appendCommitCode(commit.hash, variantIndex, token);
@@ -319,11 +334,41 @@ function App() {
       onSetCode: (code, variantIndex) => {
         setCommitCode(commit.hash, variantIndex, code);
       },
-      onStatusUpdate: (line, variantIndex) =>
-        appendExecutionConsole(variantIndex, line),
+      onStatusUpdate: (line, variantIndex) => {
+        appendExecutionConsole(variantIndex, line);
+        useActivityStore.getState().addEvent({
+          id: `status-${variantIndex}-${Date.now()}-${Math.random()}`,
+          type: "status",
+          label: line,
+          content: "",
+          variantIndex,
+          createdAt: Date.now(),
+          isStreaming: false,
+        });
+      },
       onVariantComplete: (variantIndex) => {
         console.log(`Variant ${variantIndex} complete event received`);
         updateVariantStatus(commit.hash, variantIndex, "complete");
+        // Finish any streaming activity events for this variant
+        const thinkingId = activityThinkingIds[variantIndex];
+        if (thinkingId) {
+          useActivityStore.getState().finishEvent(thinkingId);
+          delete activityThinkingIds[variantIndex];
+        }
+        const assistantId = activityAssistantIds[variantIndex];
+        if (assistantId) {
+          useActivityStore.getState().finishEvent(assistantId);
+          delete activityAssistantIds[variantIndex];
+        }
+        useActivityStore.getState().addEvent({
+          id: `vc-${variantIndex}-${Date.now()}`,
+          type: "variantComplete",
+          label: `Option ${variantIndex + 1} complete`,
+          content: "",
+          variantIndex,
+          createdAt: Date.now(),
+          isStreaming: false,
+        });
         const currentCode =
           useProjectStore.getState().commits[commit.hash]?.variants[variantIndex]
             ?.code || "";
@@ -366,6 +411,26 @@ function App() {
         finishThinkingEvent(variantIndex, "error");
         finishAssistantEvent(variantIndex, "error");
         finishToolEvent(variantIndex, "error");
+        // Finish any streaming activity events
+        const thinkingId = activityThinkingIds[variantIndex];
+        if (thinkingId) {
+          useActivityStore.getState().finishEvent(thinkingId);
+          delete activityThinkingIds[variantIndex];
+        }
+        const assistantId = activityAssistantIds[variantIndex];
+        if (assistantId) {
+          useActivityStore.getState().finishEvent(assistantId);
+          delete activityAssistantIds[variantIndex];
+        }
+        useActivityStore.getState().addEvent({
+          id: `ve-${variantIndex}-${Date.now()}`,
+          type: "variantError",
+          label: `Option ${variantIndex + 1} failed: ${error.slice(0, 80)}`,
+          content: "",
+          variantIndex,
+          createdAt: Date.now(),
+          isStreaming: false,
+        });
       },
       onVariantCount: (count) => {
         console.log(`Backend is using ${count} variants`);
@@ -384,6 +449,27 @@ function App() {
           startedAt: Date.now(),
         });
         appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+        // Activity feed: create or append
+        const existingId = activityThinkingIds[variantIndex];
+        if (existingId && existingId === `activity-think-${variantIndex}-${eventId}`) {
+          useActivityStore.getState().appendContent(existingId, content);
+        } else {
+          // Finish old thinking event if switching to a new one
+          if (existingId) {
+            useActivityStore.getState().finishEvent(existingId);
+          }
+          const actId = `activity-think-${variantIndex}-${eventId}`;
+          activityThinkingIds[variantIndex] = actId;
+          useActivityStore.getState().addEvent({
+            id: actId,
+            type: "thinking",
+            label: "Thinking...",
+            content,
+            variantIndex,
+            createdAt: Date.now(),
+            isStreaming: true,
+          });
+        }
       },
       onAssistant: (content, variantIndex, eventId) => {
         if (!eventId) return;
@@ -395,6 +481,26 @@ function App() {
           startedAt: Date.now(),
         });
         appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+        // Activity feed: create or append
+        const existingId = activityAssistantIds[variantIndex];
+        if (existingId && existingId === `activity-asst-${variantIndex}-${eventId}`) {
+          useActivityStore.getState().appendContent(existingId, content);
+        } else {
+          if (existingId) {
+            useActivityStore.getState().finishEvent(existingId);
+          }
+          const actId = `activity-asst-${variantIndex}-${eventId}`;
+          activityAssistantIds[variantIndex] = actId;
+          useActivityStore.getState().addEvent({
+            id: actId,
+            type: "assistant",
+            label: "Assistant",
+            content,
+            variantIndex,
+            createdAt: Date.now(),
+            isStreaming: true,
+          });
+        }
       },
       onToolStart: (data, variantIndex, eventId) => {
         if (!eventId) return;
@@ -415,6 +521,26 @@ function App() {
           startedAt: Date.now(),
         });
         lastToolEventIdRef.current[variantIndex] = eventId;
+        // Finish any streaming thinking/assistant for this variant in the activity feed
+        const thinkingId = activityThinkingIds[variantIndex];
+        if (thinkingId) {
+          useActivityStore.getState().finishEvent(thinkingId, { label: "Thought" });
+          delete activityThinkingIds[variantIndex];
+        }
+        const assistantId = activityAssistantIds[variantIndex];
+        if (assistantId) {
+          useActivityStore.getState().finishEvent(assistantId);
+          delete activityAssistantIds[variantIndex];
+        }
+        useActivityStore.getState().addEvent({
+          id: `activity-tool-${variantIndex}-${eventId}`,
+          type: "toolStart",
+          label: data?.name ? `Running ${data.name}` : "Running tool",
+          content: "",
+          variantIndex,
+          createdAt: Date.now(),
+          isStreaming: true,
+        });
       },
       onToolResult: (data, variantIndex, eventId) => {
         if (!eventId) return;
@@ -426,6 +552,15 @@ function App() {
         if (lastToolEventIdRef.current[variantIndex] === eventId) {
           delete lastToolEventIdRef.current[variantIndex];
         }
+        // Update activity feed tool event
+        const actToolId = `activity-tool-${variantIndex}-${eventId}`;
+        const isError = data?.ok === false;
+        useActivityStore.getState().finishEvent(actToolId, {
+          type: isError ? "toolError" : "toolComplete",
+          label: isError
+            ? `Tool failed`
+            : `Tool completed`,
+        });
       },
       onCancel: (reason, errorMessage) => {
         // Close any running agent events when the socket ends without per-event
@@ -599,12 +734,6 @@ function App() {
     });
   }
 
-  const handleTermDialogOpenChange = (open: boolean) => {
-    setSettings((s) => ({
-      ...s,
-      isTermOfServiceAccepted: !open,
-    }));
-  };
 
   function setStack(stack: Stack) {
     setSettings((prev) => ({
@@ -642,21 +771,24 @@ function App() {
     appState === AppState.CODING || appState === AppState.CODE_READY;
   const showMobileChatPane = showContentPanel && mobilePane === "chat";
 
+  // Show login dialog if not authenticated
+  if (authLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#f5f5f5] dark:bg-[#0d1424]">
+        <div className="text-gray-400 dark:text-gray-500 text-sm font-sans">Loading...</div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`dark:bg-black dark:text-white ${
+      className={`dark:text-[#f4f6ff] text-[#222222] mirrorfast-bg glass-root w-full max-w-full font-sans ${
         appState === AppState.CODING || appState === AppState.CODE_READY
           ? "flex h-dvh flex-col overflow-hidden lg:block lg:h-screen"
-          : "min-h-screen"
+          : "min-h-dvh overflow-x-hidden"
       }`}
     >
-      {IS_RUNNING_ON_CLOUD && <PicoBadge />}
-      {IS_RUNNING_ON_CLOUD && (
-        <TermsOfServiceDialog
-          open={!settings.isTermOfServiceAccepted}
-          onOpenChange={handleTermDialogOpenChange}
-        />
-      )}
+      <LoginDialog open={!isLoggedIn} />
 
       {/* Icon strip - always visible */}
       <div
@@ -697,8 +829,18 @@ function App() {
       </div>
 
       {isCodingOrReady && !isSettingsOpen && (
-        <div className="border-b border-gray-200 bg-white px-4 py-2 dark:border-zinc-800 dark:bg-zinc-950 lg:hidden">
-          <div className="grid grid-cols-2 rounded-xl bg-gray-100 p-1 dark:bg-zinc-800">
+        <div className="border-b border-white/10 dark:border-white/5 bg-white/60 dark:bg-[#131b2b]/80 backdrop-blur-lg px-4 py-2 lg:hidden">
+          <div className="grid grid-cols-2 rounded-xl bg-gray-100/80 p-1 dark:bg-[#1b2435]/80">
+            <button
+              onClick={() => setMobilePane("chat")}
+              className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                mobilePane === "chat"
+                  ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
+                  : "text-gray-500 dark:text-gray-400"
+              }`}
+            >
+              Chat
+            </button>
             <button
               onClick={() => {
                 setIsHistoryOpen(false);
@@ -706,21 +848,11 @@ function App() {
               }}
               className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 mobilePane === "preview"
-                  ? "bg-white text-gray-900 shadow-sm dark:bg-zinc-700 dark:text-white"
-                  : "text-gray-500 dark:text-zinc-400"
+                  ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
+                  : "text-gray-500 dark:text-gray-400"
               }`}
             >
               Preview
-            </button>
-            <button
-              onClick={() => setMobilePane("chat")}
-              className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                mobilePane === "chat"
-                  ? "bg-white text-gray-900 shadow-sm dark:bg-zinc-700 dark:text-white"
-                  : "text-gray-500 dark:text-zinc-400"
-              }`}
-            >
-              Chat
             </button>
           </div>
         </div>
@@ -729,18 +861,18 @@ function App() {
       {/* Content panel - shows sidebar, history, or editor */}
       {showContentPanel && !isSettingsOpen && (
         <div
-          className={`border-b border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 dark:text-white lg:fixed lg:inset-y-0 lg:left-16 lg:z-40 lg:flex lg:w-[calc(28rem-4rem)] lg:flex-col lg:border-b-0 lg:border-r ${
-            showMobileChatPane ? "block" : "hidden lg:flex"
+          className={`border-b border-white/10 dark:border-white/5 bg-white/80 dark:bg-[#1b2435]/80 backdrop-blur-xl dark:text-[#f4f6ff] lg:fixed lg:inset-y-0 lg:left-16 lg:z-40 lg:flex lg:w-[calc(28rem-4rem)] lg:flex-col lg:border-b-0 lg:border-r lg:border-white/10 lg:dark:border-white/5 shadow-[0_8px_20px_-2px_#1d21291a,0_32px_48px_-12px_#1d21291f] ${
+            showMobileChatPane ? "flex flex-col flex-1 min-h-0 overflow-y-auto" : "hidden lg:flex"
           }`}
         >
             {isHistoryOpen ? (
-              <div className="flex-1 overflow-y-auto sidebar-scrollbar-stable px-4">
+              <div className="flex-1 overflow-y-auto eigent-scrollbar px-4">
                 <div className="mt-3">
                   <div className="flex items-center justify-between mb-3 px-1">
                     <h2 className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">Versions</h2>
                     <button
                       onClick={() => setIsHistoryOpen(false)}
-                      className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+                      className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-[#e8ecff] transition-colors"
                     >
                       <LuChevronLeft className="w-3.5 h-3.5" />
                       Back to editor
@@ -778,11 +910,11 @@ function App() {
       <main
         className={`${
           isSettingsOpen
-            ? "flex flex-1 min-h-0 flex-col lg:h-full lg:pl-16"
+            ? "flex flex-1 min-h-0 min-w-0 flex-col lg:h-full lg:pl-16"
             : showContentPanel
-              ? "flex flex-1 min-h-0 flex-col lg:h-full lg:pl-[28rem]"
-              : "lg:pl-16"
-        } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : ""}`}
+              ? "flex flex-1 min-h-0 min-w-0 flex-col lg:h-full lg:pl-[28rem]"
+              : "min-w-0 lg:pl-16"
+        } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : "flex flex-col"}`}
       >
         {isSettingsOpen ? (
           <SettingsTab

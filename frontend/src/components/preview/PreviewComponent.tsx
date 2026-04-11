@@ -83,10 +83,27 @@ function PreviewComponent({
   }, [inSelectAndEditMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Apply a fixed viewport per device and scale to fit the available pane.
+  // Auto-resize iframe to content height to avoid blank white space.
   useEffect(() => {
+    const iframe = iframeRef.current;
+
+    const resizeToContent = () => {
+      if (!iframe) return;
+      try {
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        if (doc?.body) {
+          const contentHeight = doc.body.scrollHeight;
+          if (contentHeight > 0) {
+            iframe.style.height = `${contentHeight}px`;
+          }
+        }
+      } catch {
+        // Cross-origin — can't read content height, fallback handled below
+      }
+    };
+
     const updateScale = () => {
       const wrapper = wrapperRef.current;
-      const iframe = iframeRef.current;
       if (!wrapper || !iframe) return;
 
       const viewportWidth = wrapper.clientWidth;
@@ -97,22 +114,44 @@ function PreviewComponent({
           activeMode === "fit"
             ? Math.min(1, viewportWidth / DESKTOP_VIEWPORT_WIDTH)
             : 1;
-        const iframeHeight = scaleValue > 0 ? viewportHeight / scaleValue : viewportHeight;
 
         onScaleChange?.(scaleValue);
         iframe.style.width = `${DESKTOP_VIEWPORT_WIDTH}px`;
-        iframe.style.height = `${iframeHeight}px`;
+        // Set initial height, then auto-resize on load
+        iframe.style.height = `${scaleValue > 0 ? viewportHeight / scaleValue : viewportHeight}px`;
         iframe.style.transform = `scale(${scaleValue})`;
         iframe.style.transformOrigin = "top left";
+
+        // Auto-resize to content after load
+        resizeToContent();
         return;
       }
 
-      onScaleChange?.(1);
+      // Mobile preview
+      const mobileScale = Math.min(1, viewportWidth / MOBILE_VIEWPORT_WIDTH);
+      onScaleChange?.(mobileScale);
       iframe.style.width = `${MOBILE_VIEWPORT_WIDTH}px`;
-      iframe.style.height = `${viewportHeight}px`;
-      iframe.style.transform = "scale(1)";
+      iframe.style.height = `${mobileScale > 0 ? viewportHeight / mobileScale : viewportHeight}px`;
+      iframe.style.transform = mobileScale < 1 ? `scale(${mobileScale})` : "scale(1)";
       iframe.style.transformOrigin = "top left";
+
+      resizeToContent();
     };
+
+    // Resize on iframe content load
+    const handleLoad = () => {
+      resizeToContent();
+      // Also watch for dynamic content changes
+      try {
+        const doc = iframe?.contentDocument || iframe?.contentWindow?.document;
+        if (doc?.body) {
+          const observer = new MutationObserver(resizeToContent);
+          observer.observe(doc.body, { childList: true, subtree: true, attributes: true });
+        }
+      } catch {}
+    };
+
+    iframe?.addEventListener("load", handleLoad);
 
     updateScale();
 
@@ -122,6 +161,7 @@ function PreviewComponent({
       resizeObserver.observe(wrapperRef.current);
     }
     return () => {
+      iframe?.removeEventListener("load", handleLoad);
       window.removeEventListener("resize", updateScale);
       resizeObserver.disconnect();
     };
@@ -162,7 +202,7 @@ function PreviewComponent({
     <div
       className={`flex-1 min-h-0 relative ${
         device === "mobile"
-          ? "flex justify-center overflow-hidden bg-gray-100 dark:bg-zinc-900"
+          ? "flex justify-center overflow-auto bg-gray-100 dark:bg-zinc-900"
           : activeMode === "fit"
             ? "flex justify-center overflow-hidden"
             : "overflow-auto"
@@ -170,7 +210,7 @@ function PreviewComponent({
     >
       <div
         ref={wrapperRef}
-        className={`w-full h-full ${device === "mobile" ? "flex justify-center" : ""}`}
+        className={`w-full ${device === "mobile" ? "flex justify-center h-full min-h-[60vh]" : "h-full"}`}
       >
         <iframe
           id={`preview-${device}`}

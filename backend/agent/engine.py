@@ -53,6 +53,7 @@ class AgentEngine:
             should_generate_images=should_generate_images,
             openai_api_key=openai_api_key,
             openai_base_url=openai_base_url,
+            gemini_api_key=gemini_api_key,
             option_codes=option_codes,
         )
         self._tool_preview_lengths: Dict[str, int] = {}

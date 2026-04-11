@@ -29,8 +29,6 @@ Stack = Literal[
     "html_css",
     "html_tailwind",
     "react_tailwind",
-    "bootstrap",
-    "ionic_tailwind",
     "vue_tailwind",
 ]
 

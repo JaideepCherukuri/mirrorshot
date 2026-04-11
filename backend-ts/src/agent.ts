@@ -1,0 +1,376 @@
+import { streamText, stepCountIs, type ModelMessage, type LanguageModel } from "ai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createTools } from "./tools.js";
+import { buildPromptMessages, SYSTEM_PROMPT } from "./prompts.js";
+import type {
+  AgentFileState,
+  GenerationRequest,
+  ModelVariant,
+  TokenUsage,
+  WsMessage,
+} from "./types.js";
+
+const MAX_TOOL_TURNS = 20;
+const CHARS_PER_TOKEN = 4;
+
+// Estimate tokens from text
+function estimateTokens(text: string): number {
+  return Math.max(0, Math.round((text || "").length / CHARS_PER_TOKEN));
+}
+
+// Estimate total tokens in message history
+function estimateMessageTokens(messages: ModelMessage[]): number {
+  let total = 0;
+  for (const msg of messages) {
+    if (typeof msg.content === "string") {
+      total += estimateTokens(msg.content);
+    } else if (Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        if ("text" in part && typeof part.text === "string") {
+          total += estimateTokens(part.text);
+        }
+        // Images/files are counted approximately
+        if ("image" in part) total += 1000;
+        if ("data" in part) total += 2000;
+      }
+    }
+  }
+  return total;
+}
+
+// Context compaction: summarize old turns to free up context
+async function compactContext(
+  messages: ModelMessage[],
+  model: LanguageModel,
+  systemPrompt: string,
+): Promise<ModelMessage[]> {
+  if (messages.length <= 4) return messages; // Nothing to compact
+
+  console.log(
+    `[COMPACTION] Compacting ${messages.length} messages, ~${estimateMessageTokens(messages)} tokens`,
+  );
+
+  // Strategy 1: Prune old tool results (keep last 2 turns)
+  const pruned: ModelMessage[] = [];
+  const protectFrom = Math.max(0, messages.length - 4);
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (i < protectFrom && msg.role === "tool") {
+      // Replace old tool results with summary
+      if (Array.isArray(msg.content)) {
+        const summarized = msg.content.map((part: any) => {
+          if (part.type === "tool-result") {
+            const resultStr =
+              typeof part.result === "string"
+                ? part.result
+                : JSON.stringify(part.result);
+            if (resultStr.length > 200) {
+              return {
+                ...part,
+                result: resultStr.substring(0, 200) + "... [compacted]",
+              };
+            }
+          }
+          return part;
+        });
+        pruned.push({ ...msg, content: summarized } as ModelMessage);
+      } else {
+        pruned.push(msg);
+      }
+    } else {
+      pruned.push(msg);
+    }
+  }
+
+  const prunedTokens = estimateMessageTokens(pruned);
+  console.log(`[COMPACTION] After pruning: ~${prunedTokens} tokens`);
+
+  // If pruning was enough, return
+  if (prunedTokens < 800000) return pruned;
+
+  // Strategy 2: Full compaction - summarize entire conversation
+  console.log("[COMPACTION] Running full compaction with summary agent...");
+
+  try {
+    const summaryResult = await streamText({
+      model,
+      system:
+        "You are a summarization agent. Summarize the following conversation history into a concise summary that preserves: 1) What the user asked for, 2) What was built so far (key UI elements, features), 3) Current file state, 4) Any pending tasks. Be very concise.",
+      messages: [
+        {
+          role: "user",
+          content: `Summarize this conversation:\n${pruned
+            .map((m) => {
+              const content =
+                typeof m.content === "string"
+                  ? m.content
+                  : JSON.stringify(m.content).substring(0, 500);
+              return `[${m.role}]: ${content}`;
+            })
+            .join("\n")}`,
+        },
+      ],
+      maxOutputTokens: 2000,
+    });
+
+    let summaryText = "";
+    for await (const chunk of summaryResult.textStream) {
+      summaryText += chunk;
+    }
+
+    console.log(`[COMPACTION] Summary: ${summaryText.substring(0, 200)}...`);
+
+    // Return compacted: summary + last 2 messages
+    const lastMessages = messages.slice(-2);
+    return [
+      {
+        role: "user",
+        content: `[Conversation summary from earlier turns]\n${summaryText}`,
+      },
+      { role: "assistant", content: "Understood, continuing from the summary." },
+      ...lastMessages,
+    ];
+  } catch (e) {
+    console.error("[COMPACTION] Summary failed, falling back to pruned:", e);
+    return pruned;
+  }
+}
+
+export interface AgentCallbacks {
+  sendMessage: (msg: WsMessage) => void;
+  variantIndex: number;
+}
+
+export async function runAgent(
+  request: GenerationRequest,
+  variant: ModelVariant,
+  callbacks: AgentCallbacks,
+): Promise<string> {
+  const geminiApiKey =
+    request.geminiApiKey || process.env.GEMINI_API_KEY || "";
+
+  // Create Gemini provider
+  const google = createGoogleGenerativeAI({
+    apiKey: geminiApiKey,
+  });
+
+  const model = google(variant.modelId);
+
+  // File state tracking
+  const fileState: AgentFileState = {
+    path: request.fileState?.path || "index.html",
+    content: request.fileState?.content || "",
+  };
+
+  // Code update callback
+  const onCodeUpdate = (code: string) => {
+    callbacks.sendMessage({
+      type: "setCode",
+      value: code,
+      variantIndex: callbacks.variantIndex,
+    });
+  };
+
+  // Create tools
+  const tools = createTools(
+    fileState,
+    request.isImageGenerationEnabled,
+    geminiApiKey,
+    onCodeUpdate,
+  );
+
+  // Build initial messages
+  let messages = buildPromptMessages(
+    request.inputMode,
+    request.generationType,
+    request.generatedCodeConfig,
+    request.prompt,
+    request.isImageGenerationEnabled,
+    request.history,
+    request.fileState,
+  );
+
+  const systemPrompt = SYSTEM_PROMPT;
+  let totalUsage: TokenUsage = { input: 0, output: 0, reasoning: 0, total: 0 };
+  let eventCounter = 0;
+
+  const nextEventId = (prefix: string) =>
+    `${prefix}-${callbacks.variantIndex}-${++eventCounter}`;
+
+  // Agent loop with tool calling
+  for (let turn = 0; turn < MAX_TOOL_TURNS; turn++) {
+    // Check if context needs compaction before each turn
+    const estimatedTokens =
+      estimateTokens(systemPrompt) + estimateMessageTokens(messages);
+    if (estimatedTokens > 900000) {
+      console.log(
+        `[AGENT] Context at ~${estimatedTokens} tokens, compacting...`,
+      );
+      messages = await compactContext(messages, model, systemPrompt);
+    }
+
+    console.log(
+      `[AGENT] Turn ${turn + 1}/${MAX_TOOL_TURNS} | model=${variant.modelId} | messages=${messages.length} | ~${estimateMessageTokens(messages)} tokens`,
+    );
+
+    try {
+      const result = streamText({
+        model,
+        system: systemPrompt,
+        messages,
+        tools,
+        maxOutputTokens: 65536,
+        stopWhen: stepCountIs(5), // Allow up to 5 tool call steps per streamText call
+        providerOptions: {
+          google: {
+            thinkingConfig: {
+              thinkingBudget: variant.thinkingBudget,
+              includeThoughts: true,
+            },
+          },
+        },
+        onStepFinish: (step) => {
+          if (step.usage) {
+            totalUsage.input += step.usage.inputTokens ?? 0;
+            totalUsage.output += step.usage.outputTokens ?? 0;
+            totalUsage.total +=
+              (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0);
+          }
+        },
+      });
+
+      // Stream events to frontend
+      let currentThinkingId: string | null = null;
+      let assistantText = "";
+      let hasToolCalls = false;
+
+      for await (const event of result.fullStream) {
+        switch (event.type) {
+          case "reasoning-delta":
+            if (!currentThinkingId) {
+              currentThinkingId = nextEventId("thinking");
+            }
+            callbacks.sendMessage({
+              type: "thinking",
+              value: event.text,
+              eventId: currentThinkingId,
+              variantIndex: callbacks.variantIndex,
+            });
+            break;
+
+          case "text-delta":
+            assistantText += event.text;
+            callbacks.sendMessage({
+              type: "assistant",
+              value: event.text,
+              eventId: nextEventId("assistant"),
+              variantIndex: callbacks.variantIndex,
+            });
+            break;
+
+          case "tool-call": {
+            hasToolCalls = true;
+            const toolEventId = nextEventId("tool");
+            callbacks.sendMessage({
+              type: "toolStart",
+              data: {
+                name: event.toolName,
+                input:
+                  event.toolName === "create_file"
+                    ? {
+                        path:
+                          (event.input as any)?.path || "index.html",
+                        contentLength: ((event.input as any)?.content || "")
+                          .length,
+                      }
+                    : event.input,
+              },
+              eventId: toolEventId,
+              variantIndex: callbacks.variantIndex,
+            });
+            break;
+          }
+
+          case "tool-result": {
+            callbacks.sendMessage({
+              type: "toolResult",
+              data: {
+                name: event.toolName,
+                output: JSON.stringify(event.output).substring(0, 500),
+                ok: true,
+              },
+              eventId: nextEventId("tool-result"),
+              variantIndex: callbacks.variantIndex,
+            });
+            break;
+          }
+
+          case "finish-step":
+            currentThinkingId = null;
+            break;
+        }
+      }
+
+      // Get the final result values (stream properties are PromiseLike)
+      const finalUsage = await result.usage;
+      const finalFinishReason = await result.finishReason;
+      const finalResponse = await result.response;
+
+      // Log token usage
+      if (finalUsage) {
+        console.log(
+          `[TOKEN USAGE] model=${variant.modelId} | input=${finalUsage.inputTokens} output=${finalUsage.outputTokens} total=${finalUsage.totalTokens}`,
+        );
+      }
+
+      // If no tool calls were made in this iteration, we're done
+      if (!hasToolCalls && finalFinishReason === "stop") {
+        break;
+      }
+
+      // If streamText handled all steps internally (maxSteps), check if we need to continue
+      if (finalFinishReason === "stop") {
+        break;
+      }
+
+      // Update messages for next turn (AI SDK handles multi-step internally via maxSteps)
+      // If we get here, the model wants to continue
+      messages = finalResponse.messages as ModelMessage[];
+    } catch (error: any) {
+      const errorMsg = error?.message || String(error);
+      console.error(`[AGENT] Error on turn ${turn + 1}:`, errorMsg.substring(0, 300));
+
+      // Check for retryable errors
+      if (
+        errorMsg.includes("429") ||
+        errorMsg.includes("rate") ||
+        errorMsg.includes("overloaded")
+      ) {
+        const retryDelay = Math.min(2000 * Math.pow(2, turn), 30000);
+        console.log(`[AGENT] Rate limited, retrying in ${retryDelay}ms...`);
+        await new Promise((r) => setTimeout(r, retryDelay));
+        continue;
+      }
+
+      // Context overflow - try compaction
+      if (
+        errorMsg.includes("token") &&
+        (errorMsg.includes("exceed") || errorMsg.includes("limit"))
+      ) {
+        console.log("[AGENT] Context overflow, attempting compaction...");
+        messages = await compactContext(messages, model, systemPrompt);
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  // Send final code
+  if (fileState.content) {
+    onCodeUpdate(fileState.content);
+  }
+
+  return fileState.content;
+}

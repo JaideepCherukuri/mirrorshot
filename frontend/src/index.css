@@ -2,7 +2,114 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Image Scanning animation */
+/* ================================================================
+   EIGENT DESIGN SYSTEM TOKENS
+   ================================================================ */
+
+:root {
+  /* Eigent Colors */
+  --eigent-light-bg: #f5f5f5;
+  --eigent-dark-bg: #0d1424;
+  --eigent-dark-surface-primary: #131b2b;
+  --eigent-dark-surface-secondary: #1b2435;
+  --eigent-dark-surface-tertiary: #222d41;
+  --eigent-dark-text-heading: #e8ecff;
+  --eigent-dark-text-body: #f4f6ff;
+  --eigent-light-text-body: #222222;
+  --eigent-accent-blue: #155dfc;
+  --eigent-accent-green: #00a63e;
+  --eigent-accent-red: #e7000b;
+  --eigent-accent-purple: #9333ea;
+
+  /* Spacing */
+  --eigent-space-xs: 4px;
+  --eigent-space-sm: 8px;
+  --eigent-space-md: 16px;
+  --eigent-space-lg: 32px;
+
+  /* Border radius */
+  --eigent-radius-sm: 4px;
+  --eigent-radius-lg: 8px;
+  --eigent-radius-xl: 16px;
+
+  /* Perfect shadow */
+  --eigent-shadow-perfect: 0 8px 20px -2px #1d21291a,
+    0 32px 48px -12px #1d21291f,
+    0 96px 120px -12px #414a5c0f,
+    0 108px 72px -16px #414a5c14,
+    0 32px 64px -8px #7199bd1f,
+    0 8px 10px 0 #7199bd1f;
+
+  /* Glass inner shadow */
+  --eigent-glass-inner-shadow: -2px -2px 100px rgba(255, 255, 255, 0.1) inset,
+    2px 2px 100px rgba(29, 29, 29, 0.1) inset;
+
+  /* Font */
+  --eigent-font: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+/* ================================================================
+   GLASS MORPHISM UTILITIES
+   ================================================================ */
+
+.glass-root {
+  backdrop-filter: blur(75px);
+  -webkit-backdrop-filter: blur(75px);
+  box-shadow: var(--eigent-glass-inner-shadow);
+}
+
+.glass-panel {
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+.glass-card {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--eigent-shadow-perfect);
+}
+
+.glass-dialog {
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow: var(--eigent-shadow-perfect);
+}
+
+/* ================================================================
+   CUSTOM SCROLLBAR (Eigent: 6px, transparent default, visible on scroll)
+   ================================================================ */
+
+.eigent-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.eigent-scrollbar:hover {
+  scrollbar-color: rgba(156, 163, 175, 0.2) transparent;
+}
+
+.eigent-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.eigent-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.eigent-scrollbar::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+  transition: background 0.2s;
+}
+
+.eigent-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.2);
+}
+
+/* ================================================================
+   IMAGE SCANNING ANIMATION
+   ================================================================ */
+
 .scanning::after {
   content: "";
   position: absolute;
@@ -13,8 +120,7 @@
   background-image: linear-gradient(
     to right,
     rgba(19, 161, 14, 0.2),
-    /* Darker matrix green with full transparency */ rgba(19, 161, 14, 0.8)
-      /* The same green with 80% opacity */
+    rgba(19, 161, 14, 0.8)
   );
   animation: scanning 3s ease-in-out infinite;
 }
@@ -29,89 +135,97 @@
   }
 }
 
+/* ================================================================
+   BASE LAYER
+   ================================================================ */
+
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 0 0% 96%;
+    --foreground: 0 0% 13%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 0 0% 13%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 0 0% 13%;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 227 96% 54%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 0 0% 13%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 220 14% 96%;
+    --muted-foreground: 220 9% 46%;
 
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --accent: 220 14% 96%;
+    --accent-foreground: 0 0% 13%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 100% 45%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 227 96% 54%;
 
     --radius: 0.5rem;
   }
-  
+
   .dark body,
   body.dark {
-    background-color: black;
+    background: #0a0e1a;
   }
 
   .dark div[role="presentation"],
   div[role="presentation"].dark {
-    background-color: #09090b !important;
+    background-color: #0d1424 !important;
   }
 
   iframe {
-    background-color: white !important; 
+    background-color: white !important;
   }
 
   .dark {
     color-scheme: dark;
 
-    --background: 222.2 0% 0%;
-    --foreground: 210 40% 98%;
+    --background: 222 41% 8%;
+    --foreground: 230 60% 98%;
 
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
+    --card: 222 34% 12%;
+    --card-foreground: 230 60% 98%;
 
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 222 34% 12%;
+    --popover-foreground: 230 60% 98%;
 
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary: 227 96% 54%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 220 27% 17%;
+    --secondary-foreground: 230 60% 98%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --muted: 220 27% 17%;
+    --muted-foreground: 220 16% 65%;
 
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
+    --accent: 220 27% 17%;
+    --accent-foreground: 230 60% 98%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 100% 45%;
+    --destructive-foreground: 230 60% 98%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    --border: 220 20% 18%;
+    --input: 220 20% 18%;
+    --ring: 227 96% 54%;
   }
 }
 
 .sidebar-scrollbar-stable {
   scrollbar-gutter: stable;
 }
+
+/* ================================================================
+   ACTIVE STEP SHIMMER
+   ================================================================ */
 
 .active-step-shimmer {
   background: linear-gradient(
@@ -159,7 +273,10 @@
   animation: searchlight 5.5s linear infinite;
 }
 
-/* Working indicator background motion */
+/* ================================================================
+   WORKING INDICATOR
+   ================================================================ */
+
 .working-indicator-bg {
   background: linear-gradient(
     90deg,
@@ -176,9 +293,9 @@
   background: linear-gradient(
     90deg,
     rgba(76, 29, 149, 0.2) 0%,
-    rgba(24, 24, 27, 1) 45%,
+    rgba(19, 27, 43, 1) 45%,
     rgba(76, 29, 149, 0.28) 55%,
-    rgba(24, 24, 27, 1) 100%
+    rgba(19, 27, 43, 1) 100%
   );
   background-size: 220% 100%;
 }
@@ -204,14 +321,104 @@
   }
 }
 
+/* ================================================================
+   EIGENT GRADIENT BACKGROUNDS
+   ================================================================ */
+
+/* Light mode: Eigent watercolor gradient */
+.mirrorfast-bg {
+  position: relative;
+  background: #f5f5f5;
+}
+/* Watercolor layer behind — gets blurred by glass-root */
+.mirrorfast-bg::before {
+  content: "";
+  position: fixed;
+  inset: -20%;
+  background:
+    radial-gradient(ellipse 50% 50% at 10% 10%, #c7d2fe 0%, transparent 70%),
+    radial-gradient(ellipse 40% 40% at 90% 15%, #ddd6fe 0%, transparent 70%),
+    radial-gradient(ellipse 45% 45% at 80% 80%, #fbcfe8 0%, transparent 70%),
+    radial-gradient(ellipse 50% 50% at 20% 85%, #bae6fd 0%, transparent 70%),
+    radial-gradient(ellipse 35% 35% at 50% 50%, #e0e7ff 0%, transparent 60%),
+    radial-gradient(ellipse 30% 30% at 60% 30%, #fce7f3 0%, transparent 60%);
+  filter: blur(80px);
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Dark mode: deep navy with subtle colored glow */
+.dark .mirrorfast-bg {
+  background: #0a0e1a;
+}
+.dark .mirrorfast-bg::before {
+  background:
+    radial-gradient(ellipse 50% 50% at 10% 10%, #1e3a5f 0%, transparent 70%),
+    radial-gradient(ellipse 40% 40% at 90% 15%, #2e1065 0%, transparent 70%),
+    radial-gradient(ellipse 45% 45% at 80% 80%, #4c1d95 0%, transparent 70%),
+    radial-gradient(ellipse 50% 50% at 20% 85%, #1e3a5f 0%, transparent 70%),
+    radial-gradient(ellipse 35% 35% at 50% 50%, #1e1b4b 0%, transparent 60%);
+  opacity: 0.4;
+}
+
+/* ================================================================
+   ACTIVITY FEED ANIMATIONS (Eigent StreamingTaskList pattern)
+   ================================================================ */
+
+@keyframes eigentFadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.activity-feed-item {
+  animation: eigentFadeIn 0.3s ease-out both;
+}
+
+/* Streaming cursor */
+.streaming-cursor {
+  display: inline-block;
+  height: 16px;
+  width: 4px;
+  animation: pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  border-radius: 2px;
+  vertical-align: text-bottom;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* ================================================================
+   GLOBAL BASE STYLES
+   ================================================================ */
+
 @layer base {
   * {
     @apply border-border;
   }
-  html, body, #root {
-    @apply h-full;
+  html,
+  body,
+  #root {
+    @apply h-full w-full;
+    font-family: var(--eigent-font);
+    overflow-x: clip;
   }
   body {
     @apply bg-background text-foreground m-0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }

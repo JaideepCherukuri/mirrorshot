@@ -16,6 +16,9 @@ module.exports = {
       },
     },
     extend: {
+      fontFamily: {
+        sans: ['"Inter"', "ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
+      },
       colors: {
         button: "#ffd803",
         highlight: "#ffd803",
@@ -52,6 +55,15 @@ module.exports = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        /* Eigent design system surface colors */
+        "eigent-dark-bg": "#0d1424",
+        "eigent-surface-primary": "#131b2b",
+        "eigent-surface-secondary": "#1b2435",
+        "eigent-surface-tertiary": "#222d41",
+        "eigent-accent-blue": "#155dfc",
+        "eigent-accent-green": "#00a63e",
+        "eigent-accent-red": "#e7000b",
+        "eigent-accent-purple": "#9333ea",
       },
       borderRadius: {
         lg: "var(--radius)",
@@ -67,10 +79,26 @@ module.exports = {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: 0 },
         },
+        "fade-in": {
+          from: { opacity: 0 },
+          to: { opacity: 1 },
+        },
+        "slide-in-from-left": {
+          from: { transform: "translateX(-8px)" },
+          to: { transform: "translateX(0)" },
+        },
+        "spin-slow": {
+          from: { transform: "rotate(0deg)" },
+          to: { transform: "rotate(360deg)" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "fade-in": "fade-in 0.3s ease-out",
+        "slide-in-left": "slide-in-from-left 0.3s ease-out",
+        "animate-in": "fade-in 0.3s ease-out, slide-in-from-left 0.3s ease-out",
+        "spin-slow": "spin-slow 1.5s linear infinite",
       },
     },
   },

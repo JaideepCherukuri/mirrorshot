@@ -106,7 +106,7 @@ function sanitizeToolOutput(toolName: string, output: unknown) {
             url:
               rawUrl && /^https?:\/\//i.test(rawUrl)
                 ? rawUrl
-                : undefined,
+                : null,
             asset:
               rawUrl && !/^https?:\/\//i.test(rawUrl)
                 ? summarizeDataUrl(rawUrl)

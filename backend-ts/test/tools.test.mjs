@@ -45,3 +45,39 @@ test("generate_images runs unique prompts once, preserves duplicates, and reuses
   assert.ok(progress.some((entry) => entry.status === "cache-hit"));
   assert.ok(progress.some((entry) => entry.status === "generated"));
 });
+
+test("create_file streams draft previews from partial tool input", async () => {
+  const { createTools } = await import("../dist/tools.js");
+
+  const previews = [];
+  const tools = createTools(
+    { path: "index.html", content: "" },
+    false,
+    "",
+    (code) => previews.push(code),
+    {},
+  );
+
+  const html =
+    '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head><body><main><section><div class="hero">Streaming preview smoke test content with enough length to emit a draft.</div></section></main></body></html>';
+  const payload = JSON.stringify({ path: "index.html", content: html });
+
+  await tools.create_file.onInputStart({
+    toolCallId: "preview-call",
+    messages: [],
+  });
+  await tools.create_file.onInputDelta({
+    toolCallId: "preview-call",
+    inputTextDelta: payload.slice(0, 140),
+    messages: [],
+  });
+  await tools.create_file.onInputDelta({
+    toolCallId: "preview-call",
+    inputTextDelta: payload.slice(140),
+    messages: [],
+  });
+
+  assert.ok(previews.length >= 1);
+  assert.ok(previews[0].startsWith("<!doctype html>"));
+  assert.ok(previews[previews.length - 1].includes("Streaming preview smoke test"));
+});

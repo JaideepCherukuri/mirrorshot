@@ -1,7 +1,12 @@
+import { randomUUID } from "crypto";
 import { createServer, IncomingMessage, ServerResponse } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { runAgent } from "./agent.js";
-import type { GenerationRequest, WsMessage } from "./types.js";
+import type {
+  ClientWsRequest,
+  GenerationRequest,
+  WsMessage,
+} from "./types.js";
 import { MODEL_VARIANTS } from "./types.js";
 import {
   loginOrRegister,
@@ -14,6 +19,32 @@ import {
 
 const PORT = parseInt(process.env.PORT || "7001", 10);
 const NUM_VARIANTS = 2;
+const APP_ERROR_WEB_SOCKET_CODE = 4332;
+const USER_CLOSE_WEB_SOCKET_CODE = 4333;
+const GENERATION_TIMEOUT_MS = 3 * 60 * 1000;
+const TASK_HEARTBEAT_MS = 15_000;
+const TASK_RETENTION_MS = 30 * 60 * 1000;
+
+type TaskStatus = "pending" | "running" | "completed" | "error" | "cancelled";
+
+interface GenerationTask {
+  id: string;
+  userId: string | null;
+  request: GenerationRequest;
+  status: TaskStatus;
+  messages: WsMessage[];
+  subscribers: Set<WebSocket>;
+  startedAt: number;
+  updatedAt: number;
+  abortController: AbortController;
+  closeCode: number;
+  closeReason: string;
+  cleanupTimer: NodeJS.Timeout | null;
+  heartbeatTimer: NodeJS.Timeout | null;
+}
+
+const activeTasks = new Map<string, GenerationTask>();
+const socketTaskIds = new WeakMap<WebSocket, string>();
 
 function sendWsMessage(ws: WebSocket, msg: WsMessage) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -21,23 +52,159 @@ function sendWsMessage(ws: WebSocket, msg: WsMessage) {
   }
 }
 
-async function handleGeneration(ws: WebSocket, request: GenerationRequest) {
+function broadcastTaskMessage(task: GenerationTask, msg: WsMessage) {
+  if (task.status === "cancelled") {
+    return;
+  }
+
+  task.messages.push(msg);
+  task.updatedAt = Date.now();
+
+  for (const subscriber of task.subscribers) {
+    sendWsMessage(subscriber, msg);
+  }
+}
+
+function closeTaskSubscribers(task: GenerationTask, code: number, reason = "") {
+  const subscribers = Array.from(task.subscribers);
+  task.subscribers.clear();
+
+  for (const subscriber of subscribers) {
+    if (
+      subscriber.readyState === WebSocket.OPEN ||
+      subscriber.readyState === WebSocket.CONNECTING
+    ) {
+      try {
+        subscriber.close(code, reason);
+      } catch {}
+    }
+  }
+}
+
+function scheduleTaskCleanup(task: GenerationTask) {
+  if (task.cleanupTimer) {
+    clearTimeout(task.cleanupTimer);
+  }
+
+  task.cleanupTimer = setTimeout(() => {
+    activeTasks.delete(task.id);
+  }, TASK_RETENTION_MS);
+
+  task.cleanupTimer.unref?.();
+}
+
+function startTaskHeartbeat(task: GenerationTask) {
+  if (task.heartbeatTimer) {
+    clearInterval(task.heartbeatTimer);
+  }
+
+  task.heartbeatTimer = setInterval(() => {
+    if (task.status !== "running") {
+      return;
+    }
+
+    for (let variantIndex = 0; variantIndex < NUM_VARIANTS; variantIndex++) {
+      broadcastTaskMessage(task, {
+        type: "status",
+        value: "Still working on your generation...",
+        variantIndex,
+      });
+    }
+  }, TASK_HEARTBEAT_MS);
+
+  task.heartbeatTimer.unref?.();
+}
+
+function stopTaskHeartbeat(task: GenerationTask) {
+  if (task.heartbeatTimer) {
+    clearInterval(task.heartbeatTimer);
+    task.heartbeatTimer = null;
+  }
+}
+
+function finalizeTask(
+  task: GenerationTask,
+  status: Exclude<TaskStatus, "pending" | "running">,
+  closeCode = 1000,
+  closeReason = "",
+) {
+  if (task.status === "completed" || task.status === "error" || task.status === "cancelled") {
+    return;
+  }
+
+  task.status = status;
+  task.updatedAt = Date.now();
+  task.closeCode = closeCode;
+  task.closeReason = closeReason;
+
+  stopTaskHeartbeat(task);
+  closeTaskSubscribers(task, closeCode, closeReason);
+  scheduleTaskCleanup(task);
+
+  console.log(
+    `[TASK] finalized taskId=${task.id} status=${status} closeCode=${closeCode}`,
+  );
+}
+
+function attachSubscriber(task: GenerationTask, ws: WebSocket) {
+  task.subscribers.add(ws);
+  socketTaskIds.set(ws, task.id);
+
+  for (const msg of task.messages) {
+    sendWsMessage(ws, msg);
+  }
+
+  if (task.status === "completed" || task.status === "error" || task.status === "cancelled") {
+    try {
+      ws.close(task.closeCode, task.closeReason);
+    } catch {}
+  }
+}
+
+function createLinkedAbortSignal(parent: AbortSignal, timeoutMs: number) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => {
+    controller.abort(new Error(`Generation timed out after ${timeoutMs / 1000} seconds.`));
+  }, timeoutMs);
+
+  const forwardAbort = () => controller.abort(parent.reason);
+
+  if (parent.aborted) {
+    forwardAbort();
+  } else {
+    parent.addEventListener("abort", forwardAbort, { once: true });
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timeout);
+      parent.removeEventListener("abort", forwardAbort);
+    },
+  };
+}
+
+async function handleGeneration(
+  task: GenerationTask,
+  request: GenerationRequest,
+  abortSignal: AbortSignal,
+) {
   const variants = MODEL_VARIANTS.slice(0, NUM_VARIANTS);
 
-  sendWsMessage(ws, {
+  broadcastTaskMessage(task, {
     type: "variantCount",
     value: String(variants.length),
     variantIndex: 0,
   });
 
-  sendWsMessage(ws, {
+  broadcastTaskMessage(task, {
     type: "variantModels",
-    data: { models: variants.map((v) => v.displayName) },
+    data: { models: variants.map((variant) => variant.displayName) },
     variantIndex: 0,
   });
 
   for (let i = 0; i < variants.length; i++) {
-    sendWsMessage(ws, {
+    broadcastTaskMessage(task, {
       type: "status",
       value: "Generating code...",
       variantIndex: i,
@@ -46,12 +213,17 @@ async function handleGeneration(ws: WebSocket, request: GenerationRequest) {
 
   const tasks = variants.map(async (variant, index) => {
     try {
-      const result = await runAgent(request, variant, {
-        sendMessage: (msg) => sendWsMessage(ws, msg),
-        variantIndex: index,
-      });
+      const result = await runAgent(
+        request,
+        variant,
+        {
+          sendMessage: (msg) => broadcastTaskMessage(task, msg),
+          variantIndex: index,
+        },
+        { abortSignal },
+      );
 
-      sendWsMessage(ws, {
+      broadcastTaskMessage(task, {
         type: "variantComplete",
         value: "Variant generation complete",
         variantIndex: index,
@@ -60,11 +232,19 @@ async function handleGeneration(ws: WebSocket, request: GenerationRequest) {
       return result;
     } catch (error: any) {
       const errorMsg = error?.message || String(error);
-      console.error(`Error in variant ${index}:`, errorMsg.substring(0, 300));
+      const normalizedError = abortSignal.aborted
+        ? errorMsg.includes("timed out")
+          ? "Generation timed out. Please retry with a simpler screenshot."
+          : "Generation cancelled."
+        : errorMsg;
 
-      sendWsMessage(ws, {
+      console.error(
+        `[TASK] variant failure taskId=${task.id} variant=${index} error=${normalizedError.substring(0, 300)}`,
+      );
+
+      broadcastTaskMessage(task, {
         type: "variantError",
-        value: errorMsg.substring(0, 500),
+        value: normalizedError.substring(0, 500),
         variantIndex: index,
       });
 
@@ -74,16 +254,125 @@ async function handleGeneration(ws: WebSocket, request: GenerationRequest) {
 
   const results = await Promise.allSettled(tasks);
   const successes = results.filter(
-    (r) => r.status === "fulfilled" && r.value,
+    (result) => result.status === "fulfilled" && result.value,
   ).length;
 
   if (successes === 0) {
-    sendWsMessage(ws, {
+    broadcastTaskMessage(task, {
       type: "error",
-      value: "Error generating code. Please contact support.",
+      value: abortSignal.aborted
+        ? "Generation ended before any option finished."
+        : "Error generating code. Please retry.",
       variantIndex: 0,
     });
   }
+
+  return successes;
+}
+
+async function startTask(task: GenerationTask) {
+  if (task.status !== "pending") {
+    return;
+  }
+
+  task.status = "running";
+  task.updatedAt = Date.now();
+  startTaskHeartbeat(task);
+
+  console.log(
+    `[TASK] starting taskId=${task.id} mode=${task.request.generationType} input=${task.request.inputMode}`,
+  );
+
+  const { signal, cleanup } = createLinkedAbortSignal(
+    task.abortController.signal,
+    GENERATION_TIMEOUT_MS,
+  );
+
+  try {
+    const successes = await handleGeneration(task, task.request, signal);
+
+    if (task.abortController.signal.aborted) {
+      finalizeTask(
+        task,
+        "cancelled",
+        USER_CLOSE_WEB_SOCKET_CODE,
+        "Generation cancelled",
+      );
+      return;
+    }
+
+    finalizeTask(task, successes > 0 ? "completed" : "error");
+  } catch (error: any) {
+    const errorMsg = error?.message || String(error);
+    console.error(`[TASK] task crash taskId=${task.id} error=${errorMsg.substring(0, 300)}`);
+
+    broadcastTaskMessage(task, {
+      type: "error",
+      value: errorMsg.substring(0, 500) || "Internal server error",
+      variantIndex: 0,
+    });
+
+    finalizeTask(task, "error", APP_ERROR_WEB_SOCKET_CODE, "Internal server error");
+  } finally {
+    cleanup();
+  }
+}
+
+function createTask(
+  taskId: string,
+  userId: string | null,
+  request: GenerationRequest,
+): GenerationTask {
+  const now = Date.now();
+  const task: GenerationTask = {
+    id: taskId,
+    userId,
+    request,
+    status: "pending",
+    messages: [],
+    subscribers: new Set(),
+    startedAt: now,
+    updatedAt: now,
+    abortController: new AbortController(),
+    closeCode: 1000,
+    closeReason: "",
+    cleanupTimer: null,
+    heartbeatTimer: null,
+  };
+
+  activeTasks.set(taskId, task);
+  scheduleTaskCleanup(task);
+  return task;
+}
+
+function parseClientRequest(raw: string): ClientWsRequest {
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+  if (
+    parsed.action === "start" &&
+    parsed.request &&
+    typeof parsed.request === "object"
+  ) {
+    return {
+      action: "start",
+      taskId: typeof parsed.taskId === "string" ? parsed.taskId : undefined,
+      request: parsed.request as GenerationRequest,
+    };
+  }
+
+  if (parsed.action === "resume" && typeof parsed.taskId === "string") {
+    return { action: "resume", taskId: parsed.taskId };
+  }
+
+  if (parsed.action === "cancel" && typeof parsed.taskId === "string") {
+    return { action: "cancel", taskId: parsed.taskId };
+  }
+
+  return {
+    action: "start",
+    taskId: randomUUID(),
+    request: parsed as unknown as GenerationRequest,
+  };
 }
 
 // ---- HTTP helpers ----
@@ -123,14 +412,11 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host}`);
   const path = url.pathname;
 
-  // Health check
   if (path === "/" || path === "/health") {
     res.writeHead(200, { "Content-Type": "text/html" });
     res.end("<h3>Mirrorfast backend is running correctly.</h3>");
     return;
   }
-
-  // ---- Auth endpoints ----
 
   if (path === "/api/auth/login" && req.method === "POST") {
     try {
@@ -141,7 +427,7 @@ const server = createServer(async (req, res) => {
         body.isConfirming,
       );
       json(res, result.ok ? 200 : result.needsConfirm ? 200 : 401, result);
-    } catch (e: any) {
+    } catch {
       json(res, 500, { ok: false, error: "Server error" });
     }
     return;
@@ -157,11 +443,12 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // ---- Project endpoints (all require auth) ----
-
   if (path === "/api/projects" && req.method === "GET") {
     const user = getUserFromReq(req);
-    if (!user) { json(res, 401, { error: "Unauthorized" }); return; }
+    if (!user) {
+      json(res, 401, { error: "Unauthorized" });
+      return;
+    }
     const projects = await listProjects(user.id);
     json(res, 200, { projects });
     return;
@@ -169,7 +456,10 @@ const server = createServer(async (req, res) => {
 
   if (path === "/api/projects" && req.method === "POST") {
     const user = getUserFromReq(req);
-    if (!user) { json(res, 401, { error: "Unauthorized" }); return; }
+    if (!user) {
+      json(res, 401, { error: "Unauthorized" });
+      return;
+    }
     try {
       const body = JSON.parse(await readBody(req));
       const projectId = await saveProject(
@@ -189,7 +479,10 @@ const server = createServer(async (req, res) => {
 
   if (path.startsWith("/api/projects/") && req.method === "GET") {
     const user = getUserFromReq(req);
-    if (!user) { json(res, 401, { error: "Unauthorized" }); return; }
+    if (!user) {
+      json(res, 401, { error: "Unauthorized" });
+      return;
+    }
     const projectId = path.split("/api/projects/")[1];
     const result = await loadProject(user.id, projectId);
     if (result) {
@@ -202,7 +495,10 @@ const server = createServer(async (req, res) => {
 
   if (path.startsWith("/api/projects/") && req.method === "DELETE") {
     const user = getUserFromReq(req);
-    if (!user) { json(res, 401, { error: "Unauthorized" }); return; }
+    if (!user) {
+      json(res, 401, { error: "Unauthorized" });
+      return;
+    }
     const projectId = path.split("/api/projects/")[1];
     const deleted = await deleteProject(user.id, projectId);
     json(res, deleted ? 200 : 404, { ok: deleted });
@@ -218,22 +514,54 @@ const server = createServer(async (req, res) => {
 const wss = new WebSocketServer({ server, path: "/generate-code" });
 
 wss.on("connection", (ws, req) => {
-  // Extract token from query string for user identification
   const url = new URL(req.url || "/", `http://${req.headers.host}`);
   const token = url.searchParams.get("token");
   const user = token ? verifyToken(token) : null;
 
   console.log(
-    `Incoming websocket connection... userId=${user?.id || "anonymous"}`,
+    `[WS] connection opened userId=${user?.id || "anonymous"}`,
   );
 
   ws.on("message", async (data) => {
     try {
-      const request: GenerationRequest = JSON.parse(data.toString());
+      const message = parseClientRequest(data.toString());
+
+      if (message.action === "cancel") {
+        const task = activeTasks.get(message.taskId);
+        if (task) {
+          console.log(`[TASK] cancel requested taskId=${message.taskId}`);
+          task.abortController.abort(new Error("Generation cancelled by user."));
+        }
+        return;
+      }
+
+      if (message.action === "resume") {
+        const task = activeTasks.get(message.taskId);
+        if (!task) {
+          ws.close(APP_ERROR_WEB_SOCKET_CODE, "Generation session expired");
+          return;
+        }
+
+        console.log(`[TASK] resume requested taskId=${message.taskId}`);
+        attachSubscriber(task, ws);
+        return;
+      }
+
+      const taskId = message.taskId || randomUUID();
+      const existingTask = activeTasks.get(taskId);
+      const task =
+        existingTask ||
+        createTask(taskId, user?.id || null, message.request);
+
       console.log(
-        `[REQUEST] type=${request.generationType} mode=${request.inputMode} stack=${request.generatedCodeConfig} text=${(request.prompt?.text || "").length}chars images=${(request.prompt?.images || []).length}`,
+        `[TASK] start requested taskId=${task.id} existing=${Boolean(existingTask)} userId=${user?.id || "anonymous"}`,
       );
-      await handleGeneration(ws, request);
+
+      attachSubscriber(task, ws);
+
+      if (!existingTask) {
+        void startTask(task);
+      }
     } catch (error: any) {
       console.error("Error handling request:", error?.message || error);
       sendWsMessage(ws, {
@@ -241,14 +569,27 @@ wss.on("connection", (ws, req) => {
         value: "Internal server error",
         variantIndex: 0,
       });
-    }
 
-    try {
-      ws.close(1000);
-    } catch {}
+      try {
+        ws.close(APP_ERROR_WEB_SOCKET_CODE, "Internal server error");
+      } catch {}
+    }
   });
 
-  ws.on("close", () => console.log("Connection closed"));
+  ws.on("close", (code) => {
+    const taskId = socketTaskIds.get(ws);
+    if (taskId) {
+      const task = activeTasks.get(taskId);
+      task?.subscribers.delete(ws);
+
+      if (code === USER_CLOSE_WEB_SOCKET_CODE && task) {
+        task.abortController.abort(new Error("Generation cancelled by user."));
+      }
+    }
+
+    console.log(`[WS] connection closed code=${code} taskId=${taskId || "none"}`);
+  });
+
   ws.on("error", (error) => console.error("WebSocket error:", error.message));
 });
 

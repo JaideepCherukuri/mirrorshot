@@ -12,6 +12,8 @@ import type {
 
 const MAX_TOOL_TURNS = 20;
 const CHARS_PER_TOKEN = 4;
+const MAX_OUTPUT_TOKENS = 32768;
+const MAX_STEP_COUNT = 3;
 
 // Estimate tokens from text
 function estimateTokens(text: string): number {
@@ -142,10 +144,15 @@ export interface AgentCallbacks {
   variantIndex: number;
 }
 
+export interface RunAgentOptions {
+  abortSignal?: AbortSignal;
+}
+
 export async function runAgent(
   request: GenerationRequest,
   variant: ModelVariant,
   callbacks: AgentCallbacks,
+  options: RunAgentOptions = {},
 ): Promise<string> {
   const geminiApiKey =
     request.geminiApiKey || process.env.GEMINI_API_KEY || "";
@@ -199,7 +206,7 @@ export async function runAgent(
     `${prefix}-${callbacks.variantIndex}-${++eventCounter}`;
 
   // Agent loop with tool calling
-  for (let turn = 0; turn < MAX_TOOL_TURNS; turn++) {
+  for (let turn = 0; turn < Math.min(MAX_TOOL_TURNS, 8); turn++) {
     // Check if context needs compaction before each turn
     const estimatedTokens =
       estimateTokens(systemPrompt) + estimateMessageTokens(messages);
@@ -220,8 +227,9 @@ export async function runAgent(
         system: systemPrompt,
         messages,
         tools,
-        maxOutputTokens: 65536,
-        stopWhen: stepCountIs(5), // Allow up to 5 tool call steps per streamText call
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
+        stopWhen: stepCountIs(MAX_STEP_COUNT),
+        abortSignal: options.abortSignal,
         providerOptions: {
           google: {
             thinkingConfig: {
@@ -340,6 +348,10 @@ export async function runAgent(
     } catch (error: any) {
       const errorMsg = error?.message || String(error);
       console.error(`[AGENT] Error on turn ${turn + 1}:`, errorMsg.substring(0, 300));
+
+      if (options.abortSignal?.aborted) {
+        throw error;
+      }
 
       // Check for retryable errors
       if (

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
 
 export type ActivityEventType =
   | "thinking"
@@ -37,27 +38,37 @@ interface ActivityStore {
   clearEvents: () => void;
 }
 
-export const useActivityStore = create<ActivityStore>((set) => ({
-  events: [],
+export const useActivityStore = create<ActivityStore>()(
+  persist(
+    (set) => ({
+      events: [],
 
-  addEvent: (event) =>
-    set((state) => ({
-      events: [...state.events, event],
-    })),
+      addEvent: (event) =>
+        set((state) => ({
+          events: [...state.events, event],
+        })),
 
-  appendContent: (id, content) =>
-    set((state) => ({
-      events: state.events.map((e) =>
-        e.id === id ? { ...e, content: e.content + content } : e
-      ),
-    })),
+      appendContent: (id, content) =>
+        set((state) => ({
+          events: state.events.map((e) =>
+            e.id === id ? { ...e, content: e.content + content } : e
+          ),
+        })),
 
-  finishEvent: (id, updates) =>
-    set((state) => ({
-      events: state.events.map((e) =>
-        e.id === id ? { ...e, ...updates, isStreaming: false } : e
-      ),
-    })),
+      finishEvent: (id, updates) =>
+        set((state) => ({
+          events: state.events.map((e) =>
+            e.id === id ? { ...e, ...updates, isStreaming: false } : e
+          ),
+        })),
 
-  clearEvents: () => set({ events: [] }),
-}));
+      clearEvents: () => set({ events: [] }),
+    }),
+    {
+      name: "mirrorfast-activity-store",
+      partialize: (state) => ({
+        events: state.events,
+      }),
+    },
+  ),
+);

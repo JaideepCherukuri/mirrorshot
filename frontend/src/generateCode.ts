@@ -48,12 +48,24 @@ interface CodeGenerationCallbacks {
     reason: "user_cancelled" | "request_failed" | "connection_error",
     errorMessage?: string
   ) => void;
+  onDisconnect: (taskId: string) => void;
   onComplete: () => void;
 }
 
+type GenerationSocketRequest =
+  | {
+      action: "start";
+      taskId: string;
+      params: FullGenerationSettings;
+    }
+  | {
+      action: "resume";
+      taskId: string;
+    };
+
 export function generateCode(
   wsRef: React.MutableRefObject<WebSocket | null>,
-  params: FullGenerationSettings,
+  request: GenerationSocketRequest,
   callbacks: CodeGenerationCallbacks
 ) {
   const token = useAuthStore.getState().token;
@@ -66,7 +78,22 @@ export function generateCode(
   wsRef.current = ws;
 
   ws.addEventListener("open", () => {
-    ws.send(JSON.stringify(params));
+    if (request.action === "start") {
+      ws.send(
+        JSON.stringify({
+          action: "start",
+          taskId: request.taskId,
+          request: request.params,
+        })
+      );
+    } else {
+      ws.send(
+        JSON.stringify({
+          action: "resume",
+          taskId: request.taskId,
+        })
+      );
+    }
   });
 
   ws.addEventListener("message", async (event: MessageEvent) => {
@@ -101,6 +128,7 @@ export function generateCode(
 
   ws.addEventListener("close", (event) => {
     console.log("Connection closed", event.code, event.reason);
+    wsRef.current = null;
     if (event.code === USER_CLOSE_WEB_SOCKET_CODE) {
       toast.success(CANCEL_MESSAGE);
       callbacks.onCancel("user_cancelled");
@@ -108,9 +136,8 @@ export function generateCode(
       console.error("Known server error", event);
       callbacks.onCancel("request_failed", event.reason || ERROR_MESSAGE);
     } else if (event.code !== 1000) {
-      console.error("Unknown server or connection error", event);
-      toast.error(ERROR_MESSAGE);
-      callbacks.onCancel("connection_error", event.reason || ERROR_MESSAGE);
+      console.warn("Connection interrupted; attempting to resume task", event);
+      callbacks.onDisconnect(request.taskId);
     } else {
       callbacks.onComplete();
     }
@@ -118,6 +145,5 @@ export function generateCode(
 
   ws.addEventListener("error", (error) => {
     console.error("WebSocket error", error);
-    toast.error(ERROR_MESSAGE);
   });
 }

@@ -5,6 +5,11 @@ import { IS_RUNNING_ON_CLOUD } from "./config";
 import { OnboardingNote } from "./components/messages/OnboardingNote";
 import { usePersistedState } from "./hooks/usePersistedState";
 import { useAuthStore, initAuth } from "./lib/auth";
+import {
+  clearPendingTaskSession,
+  loadPendingTaskSession,
+  savePendingTaskSession,
+} from "./lib/task-session";
 import LoginDialog from "./components/auth/LoginDialog";
 import { USER_CLOSE_WEB_SOCKET_CODE } from "./constants";
 import toast from "react-hot-toast";
@@ -66,6 +71,7 @@ function App() {
     updateVariantStatus,
     resizeVariants,
     setVariantModels,
+    resetCommitGenerationState,
     appendVariantHistoryMessage,
     startAgentEvent,
     appendAgentEventContent,
@@ -109,7 +115,9 @@ function App() {
     "app-theme"
   );
 
-  const wsRef = useRef<WebSocket>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimeoutRef = useRef<number | null>(null);
+  const activeTaskIdRef = useRef<string | null>(null);
   const lastThinkingEventIdRef = useRef<Record<number, string>>({});
   const lastAssistantEventIdRef = useRef<Record<number, string>>({});
   const lastToolEventIdRef = useRef<Record<number, string>>({});
@@ -161,9 +169,19 @@ function App() {
   }, [appTheme]);
 
   const getAssetsById = () => useProjectStore.getState().assetsById;
+  const clearActiveTask = () => {
+    activeTaskIdRef.current = null;
+    clearPendingTaskSession();
+    if (reconnectTimeoutRef.current !== null) {
+      window.clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+    }
+  };
 
   // Functions
   const reset = () => {
+    clearActiveTask();
+    wsRef.current = null;
     setAppState(AppState.INITIAL);
     setUpdateInstruction("");
     setUpdateImages([]);
@@ -206,6 +224,14 @@ function App() {
 
   // Used when the user cancels the code generation
   const cancelCodeGeneration = () => {
+    if (wsRef.current?.readyState === WebSocket.OPEN && activeTaskIdRef.current) {
+      wsRef.current.send(
+        JSON.stringify({
+          action: "cancel",
+          taskId: activeTaskIdRef.current,
+        })
+      );
+    }
     wsRef.current?.close?.(USER_CLOSE_WEB_SOCKET_CODE);
   };
 
@@ -230,23 +256,398 @@ function App() {
     }
   };
 
+  function connectGenerationTask(
+    commit: Commit,
+    mode: "start" | "resume",
+    taskId: string,
+    params?: Omit<GenerationRequest, "variantHistory">
+  ) {
+    if (mode === "resume") {
+      resetCommitGenerationState(commit.hash);
+      resetExecutionConsoles();
+      useActivityStore.getState().clearEvents();
+    }
+
+    setAppState(AppState.CODING);
+    activeTaskIdRef.current = taskId;
+    savePendingTaskSession({
+      taskId,
+      commitHash: commit.hash,
+      startedAt: Date.now(),
+    });
+
+    lastThinkingEventIdRef.current = {};
+    lastAssistantEventIdRef.current = {};
+    lastToolEventIdRef.current = {};
+
+    const finishThinkingEvent = (
+      variantIndex: number,
+      status: "complete" | "error"
+    ) => {
+      const eventId = lastThinkingEventIdRef.current[variantIndex];
+      if (!eventId) return;
+      finishAgentEvent(commit.hash, variantIndex, eventId, {
+        status,
+        endedAt: Date.now(),
+      });
+      delete lastThinkingEventIdRef.current[variantIndex];
+    };
+
+    const finishAssistantEvent = (
+      variantIndex: number,
+      status: "complete" | "error"
+    ) => {
+      const eventId = lastAssistantEventIdRef.current[variantIndex];
+      if (!eventId) return;
+      finishAgentEvent(commit.hash, variantIndex, eventId, {
+        status,
+        endedAt: Date.now(),
+      });
+      delete lastAssistantEventIdRef.current[variantIndex];
+    };
+
+    const finishToolEvent = (
+      variantIndex: number,
+      status: "complete" | "error"
+    ) => {
+      const eventId = lastToolEventIdRef.current[variantIndex];
+      if (!eventId) return;
+      finishAgentEvent(commit.hash, variantIndex, eventId, {
+        status,
+        endedAt: Date.now(),
+      });
+      delete lastToolEventIdRef.current[variantIndex];
+    };
+
+    const finishInFlightEvents = (status: "complete" | "error") => {
+      Object.keys(lastThinkingEventIdRef.current).forEach((key) => {
+        finishThinkingEvent(Number(key), status);
+      });
+      Object.keys(lastAssistantEventIdRef.current).forEach((key) => {
+        finishAssistantEvent(Number(key), status);
+      });
+      Object.keys(lastToolEventIdRef.current).forEach((key) => {
+        finishToolEvent(Number(key), status);
+      });
+    };
+
+    const activityThinkingIds: Record<number, string> = {};
+    const activityAssistantIds: Record<number, string> = {};
+
+    generateCode(
+      wsRef,
+      mode === "start" && params
+        ? {
+            action: "start",
+            taskId,
+            params: { ...params, ...settings },
+          }
+        : {
+            action: "resume",
+            taskId,
+          },
+      {
+        onChange: (token, variantIndex) => {
+          appendCommitCode(commit.hash, variantIndex, token);
+        },
+        onSetCode: (code, variantIndex) => {
+          setCommitCode(commit.hash, variantIndex, code);
+        },
+        onStatusUpdate: (line, variantIndex) => {
+          appendExecutionConsole(variantIndex, line);
+          useActivityStore.getState().addEvent({
+            id: `status-${variantIndex}-${Date.now()}-${Math.random()}`,
+            type: "status",
+            label: line,
+            content: "",
+            variantIndex,
+            createdAt: Date.now(),
+            isStreaming: false,
+          });
+        },
+        onVariantComplete: (variantIndex) => {
+          updateVariantStatus(commit.hash, variantIndex, "complete");
+          const thinkingId = activityThinkingIds[variantIndex];
+          if (thinkingId) {
+            useActivityStore.getState().finishEvent(thinkingId);
+            delete activityThinkingIds[variantIndex];
+          }
+          const assistantId = activityAssistantIds[variantIndex];
+          if (assistantId) {
+            useActivityStore.getState().finishEvent(assistantId);
+            delete activityAssistantIds[variantIndex];
+          }
+          useActivityStore.getState().addEvent({
+            id: `vc-${variantIndex}-${Date.now()}`,
+            type: "variantComplete",
+            label: `Option ${variantIndex + 1} complete`,
+            content: "",
+            variantIndex,
+            createdAt: Date.now(),
+            isStreaming: false,
+          });
+          const currentCode =
+            useProjectStore.getState().commits[commit.hash]?.variants[variantIndex]
+              ?.code || "";
+          if (currentCode.trim().length > 0) {
+            appendVariantHistoryMessage(
+              commit.hash,
+              variantIndex,
+              buildAssistantHistoryMessage(currentCode)
+            );
+          }
+          finishThinkingEvent(variantIndex, "complete");
+          finishAssistantEvent(variantIndex, "complete");
+          finishToolEvent(variantIndex, "complete");
+          if (commit.type === "ai_edit") {
+            const {
+              updateInstruction: currentInstruction,
+              updateImages: currentImages,
+            } = useAppStore.getState();
+            const instructionUnchanged =
+              currentInstruction === commit.inputs.text;
+            const imagesUnchanged =
+              currentImages.length === commit.inputs.images.length &&
+              currentImages.every(
+                (image, index) => image === commit.inputs.images[index]
+              );
+
+            if (instructionUnchanged && imagesUnchanged) {
+              setUpdateInstruction("");
+              setUpdateImages([]);
+            }
+          }
+        },
+        onVariantError: (variantIndex, error) => {
+          updateVariantStatus(commit.hash, variantIndex, "error", error);
+          finishThinkingEvent(variantIndex, "error");
+          finishAssistantEvent(variantIndex, "error");
+          finishToolEvent(variantIndex, "error");
+          const thinkingId = activityThinkingIds[variantIndex];
+          if (thinkingId) {
+            useActivityStore.getState().finishEvent(thinkingId);
+            delete activityThinkingIds[variantIndex];
+          }
+          const assistantId = activityAssistantIds[variantIndex];
+          if (assistantId) {
+            useActivityStore.getState().finishEvent(assistantId);
+            delete activityAssistantIds[variantIndex];
+          }
+          useActivityStore.getState().addEvent({
+            id: `ve-${variantIndex}-${Date.now()}`,
+            type: "variantError",
+            label: `Option ${variantIndex + 1} failed: ${error.slice(0, 80)}`,
+            content: "",
+            variantIndex,
+            createdAt: Date.now(),
+            isStreaming: false,
+          });
+        },
+        onVariantCount: (count) => {
+          resizeVariants(commit.hash, count);
+        },
+        onVariantModels: (models) => {
+          setVariantModels(commit.hash, models);
+        },
+        onThinking: (content, variantIndex, eventId) => {
+          if (!eventId) return;
+          lastThinkingEventIdRef.current[variantIndex] = eventId;
+          startAgentEvent(commit.hash, variantIndex, {
+            id: eventId,
+            type: "thinking",
+            status: "running",
+            startedAt: Date.now(),
+          });
+          appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+          const existingId = activityThinkingIds[variantIndex];
+          if (
+            existingId &&
+            existingId === `activity-think-${variantIndex}-${eventId}`
+          ) {
+            useActivityStore.getState().appendContent(existingId, content);
+          } else {
+            if (existingId) {
+              useActivityStore.getState().finishEvent(existingId);
+            }
+            const actId = `activity-think-${variantIndex}-${eventId}`;
+            activityThinkingIds[variantIndex] = actId;
+            useActivityStore.getState().addEvent({
+              id: actId,
+              type: "thinking",
+              label: "Thinking...",
+              content,
+              variantIndex,
+              createdAt: Date.now(),
+              isStreaming: true,
+            });
+          }
+        },
+        onAssistant: (content, variantIndex, eventId) => {
+          if (!eventId) return;
+          lastAssistantEventIdRef.current[variantIndex] = eventId;
+          startAgentEvent(commit.hash, variantIndex, {
+            id: eventId,
+            type: "assistant",
+            status: "running",
+            startedAt: Date.now(),
+          });
+          appendAgentEventContent(commit.hash, variantIndex, eventId, content);
+          const existingId = activityAssistantIds[variantIndex];
+          if (
+            existingId &&
+            existingId === `activity-asst-${variantIndex}-${eventId}`
+          ) {
+            useActivityStore.getState().appendContent(existingId, content);
+          } else {
+            if (existingId) {
+              useActivityStore.getState().finishEvent(existingId);
+            }
+            const actId = `activity-asst-${variantIndex}-${eventId}`;
+            activityAssistantIds[variantIndex] = actId;
+            useActivityStore.getState().addEvent({
+              id: actId,
+              type: "assistant",
+              label: "Assistant",
+              content,
+              variantIndex,
+              createdAt: Date.now(),
+              isStreaming: true,
+            });
+          }
+        },
+        onToolStart: (data, variantIndex, eventId) => {
+          if (!eventId) return;
+          const lastThinking = lastThinkingEventIdRef.current[variantIndex];
+          if (lastThinking && lastThinking !== eventId) {
+            finishThinkingEvent(variantIndex, "complete");
+          }
+          const lastAssistant = lastAssistantEventIdRef.current[variantIndex];
+          if (lastAssistant && lastAssistant !== eventId) {
+            finishAssistantEvent(variantIndex, "complete");
+          }
+          startAgentEvent(commit.hash, variantIndex, {
+            id: eventId,
+            type: "tool",
+            status: "running",
+            toolName: data?.name,
+            input: data?.input,
+            startedAt: Date.now(),
+          });
+          lastToolEventIdRef.current[variantIndex] = eventId;
+          const thinkingId = activityThinkingIds[variantIndex];
+          if (thinkingId) {
+            useActivityStore.getState().finishEvent(thinkingId, {
+              label: "Thought",
+            });
+            delete activityThinkingIds[variantIndex];
+          }
+          const assistantId = activityAssistantIds[variantIndex];
+          if (assistantId) {
+            useActivityStore.getState().finishEvent(assistantId);
+            delete activityAssistantIds[variantIndex];
+          }
+          useActivityStore.getState().addEvent({
+            id: `activity-tool-${variantIndex}-${eventId}`,
+            type: "toolStart",
+            label: data?.name ? `Running ${data.name}` : "Running tool",
+            content: "",
+            variantIndex,
+            createdAt: Date.now(),
+            isStreaming: true,
+          });
+        },
+        onToolResult: (data, variantIndex, eventId) => {
+          if (!eventId) return;
+          finishAgentEvent(commit.hash, variantIndex, eventId, {
+            status: data?.ok === false ? "error" : "complete",
+            output: data?.output,
+            endedAt: Date.now(),
+          });
+          if (lastToolEventIdRef.current[variantIndex] === eventId) {
+            delete lastToolEventIdRef.current[variantIndex];
+          }
+          const actToolId = `activity-tool-${variantIndex}-${eventId}`;
+          const isError = data?.ok === false;
+          useActivityStore.getState().finishEvent(actToolId, {
+            type: isError ? "toolError" : "toolComplete",
+            label: isError ? "Tool failed" : "Tool completed",
+          });
+        },
+        onCancel: (reason, errorMessage) => {
+          clearActiveTask();
+          finishInFlightEvents(reason === "request_failed" ? "error" : "complete");
+
+          if (reason === "request_failed" && commit.type === "ai_create") {
+            const latestCreateCommit =
+              useProjectStore.getState().commits[commit.hash];
+            latestCreateCommit?.variants.forEach((variant, variantIndex) => {
+              if (variant.status === "generating") {
+                updateVariantStatus(
+                  commit.hash,
+                  variantIndex,
+                  "error",
+                  errorMessage || "Generation failed. Please retry."
+                );
+              }
+            });
+            setAppState(AppState.CODE_READY);
+            return;
+          }
+
+          cancelCodeGenerationAndReset(commit);
+        },
+        onDisconnect: (interruptedTaskId) => {
+          if (activeTaskIdRef.current !== interruptedTaskId) {
+            return;
+          }
+
+          if (reconnectTimeoutRef.current !== null) {
+            window.clearTimeout(reconnectTimeoutRef.current);
+          }
+
+          useActivityStore.getState().addEvent({
+            id: `resume-${Date.now()}`,
+            type: "status",
+            label: "Connection interrupted. Resuming task...",
+            content: "",
+            variantIndex: 0,
+            createdAt: Date.now(),
+            isStreaming: false,
+          });
+
+          if (document.visibilityState === "visible") {
+            reconnectTimeoutRef.current = window.setTimeout(() => {
+              const pending = loadPendingTaskSession();
+              const latestCommit =
+                useProjectStore.getState().commits[commit.hash];
+              if (!pending || !latestCommit) {
+                clearActiveTask();
+                return;
+              }
+              connectGenerationTask(
+                latestCommit,
+                "resume",
+                interruptedTaskId
+              );
+            }, 1500);
+          }
+        },
+        onComplete: () => {
+          clearActiveTask();
+          finishInFlightEvents("complete");
+          setAppState(AppState.CODE_READY);
+        },
+      }
+    );
+  }
+
   function doGenerateCode(params: GenerationRequest) {
-    // Reset the execution console
     resetExecutionConsoles();
-
-    // Clear the activity feed for the new generation
     useActivityStore.getState().clearEvents();
-
-    // Set the app state to coding during generation
     setAppState(AppState.CODING);
 
     const { variantHistory, ...requestParams } = params;
 
-    // Merge settings with params
-    const updatedParams = { ...requestParams, ...settings };
-
-    // Use 4 variants for create, 2 for edits to match backend counts
-    // and avoid a flash when the backend sends the actual variant count
     const initialVariantCount =
       requestParams.generationType === "create" ? 4 : 2;
     const baseCommitObject = {
@@ -273,324 +674,58 @@ function App() {
             inputs: requestParams.prompt,
           };
 
-    // Create a new commit and set it as the head
     const commit = createCommit(commitInputObject);
     addCommit(commit);
     setHead(commit.hash);
 
-    lastThinkingEventIdRef.current = {};
-    lastAssistantEventIdRef.current = {};
-    lastToolEventIdRef.current = {};
-
-    const finishThinkingEvent = (variantIndex: number, status: "complete" | "error") => {
-      const eventId = lastThinkingEventIdRef.current[variantIndex];
-      if (!eventId) return;
-      finishAgentEvent(commit.hash, variantIndex, eventId, {
-        status,
-        endedAt: Date.now(),
-      });
-      delete lastThinkingEventIdRef.current[variantIndex];
-    };
-
-    const finishAssistantEvent = (variantIndex: number, status: "complete" | "error") => {
-      const eventId = lastAssistantEventIdRef.current[variantIndex];
-      if (!eventId) return;
-      finishAgentEvent(commit.hash, variantIndex, eventId, {
-        status,
-        endedAt: Date.now(),
-      });
-      delete lastAssistantEventIdRef.current[variantIndex];
-    };
-
-    const finishToolEvent = (variantIndex: number, status: "complete" | "error") => {
-      const eventId = lastToolEventIdRef.current[variantIndex];
-      if (!eventId) return;
-      finishAgentEvent(commit.hash, variantIndex, eventId, {
-        status,
-        endedAt: Date.now(),
-      });
-      delete lastToolEventIdRef.current[variantIndex];
-    };
-
-    const finishInFlightEvents = (status: "complete" | "error") => {
-      Object.keys(lastThinkingEventIdRef.current).forEach((key) => {
-        finishThinkingEvent(Number(key), status);
-      });
-      Object.keys(lastAssistantEventIdRef.current).forEach((key) => {
-        finishAssistantEvent(Number(key), status);
-      });
-      Object.keys(lastToolEventIdRef.current).forEach((key) => {
-        finishToolEvent(Number(key), status);
-      });
-    };
-
-    const activityThinkingIds: Record<number, string> = {};
-    const activityAssistantIds: Record<number, string> = {};
-
-    generateCode(wsRef, updatedParams, {
-      onChange: (token, variantIndex) => {
-        appendCommitCode(commit.hash, variantIndex, token);
-      },
-      onSetCode: (code, variantIndex) => {
-        setCommitCode(commit.hash, variantIndex, code);
-      },
-      onStatusUpdate: (line, variantIndex) => {
-        appendExecutionConsole(variantIndex, line);
-        useActivityStore.getState().addEvent({
-          id: `status-${variantIndex}-${Date.now()}-${Math.random()}`,
-          type: "status",
-          label: line,
-          content: "",
-          variantIndex,
-          createdAt: Date.now(),
-          isStreaming: false,
-        });
-      },
-      onVariantComplete: (variantIndex) => {
-        console.log(`Variant ${variantIndex} complete event received`);
-        updateVariantStatus(commit.hash, variantIndex, "complete");
-        // Finish any streaming activity events for this variant
-        const thinkingId = activityThinkingIds[variantIndex];
-        if (thinkingId) {
-          useActivityStore.getState().finishEvent(thinkingId);
-          delete activityThinkingIds[variantIndex];
-        }
-        const assistantId = activityAssistantIds[variantIndex];
-        if (assistantId) {
-          useActivityStore.getState().finishEvent(assistantId);
-          delete activityAssistantIds[variantIndex];
-        }
-        useActivityStore.getState().addEvent({
-          id: `vc-${variantIndex}-${Date.now()}`,
-          type: "variantComplete",
-          label: `Option ${variantIndex + 1} complete`,
-          content: "",
-          variantIndex,
-          createdAt: Date.now(),
-          isStreaming: false,
-        });
-        const currentCode =
-          useProjectStore.getState().commits[commit.hash]?.variants[variantIndex]
-            ?.code || "";
-        if (currentCode.trim().length > 0) {
-          appendVariantHistoryMessage(
-            commit.hash,
-            variantIndex,
-            buildAssistantHistoryMessage(currentCode)
-          );
-        }
-        finishThinkingEvent(variantIndex, "complete");
-        finishAssistantEvent(variantIndex, "complete");
-        finishToolEvent(variantIndex, "complete");
-        if (commit.type === "ai_edit") {
-          const {
-            updateInstruction: currentInstruction,
-            updateImages: currentImages,
-          } = useAppStore.getState();
-          const instructionUnchanged =
-            currentInstruction === commit.inputs.text;
-          const imagesUnchanged =
-            currentImages.length === commit.inputs.images.length &&
-            currentImages.every(
-              (image, index) => image === commit.inputs.images[index]
-            );
-
-          // This conditional clear handles three UX scenarios:
-          // 1) All variants fail: no completion event, so keep prompt/images for retry.
-          // 2) A variant completes and user has typed/changed images: do not clear.
-          // 3) A variant completes and user has not changed draft: clear for next edit.
-          if (instructionUnchanged && imagesUnchanged) {
-            setUpdateInstruction("");
-            setUpdateImages([]);
-          }
-        }
-      },
-      onVariantError: (variantIndex, error) => {
-        console.error(`Error in variant ${variantIndex}:`, error);
-        updateVariantStatus(commit.hash, variantIndex, "error", error);
-        finishThinkingEvent(variantIndex, "error");
-        finishAssistantEvent(variantIndex, "error");
-        finishToolEvent(variantIndex, "error");
-        // Finish any streaming activity events
-        const thinkingId = activityThinkingIds[variantIndex];
-        if (thinkingId) {
-          useActivityStore.getState().finishEvent(thinkingId);
-          delete activityThinkingIds[variantIndex];
-        }
-        const assistantId = activityAssistantIds[variantIndex];
-        if (assistantId) {
-          useActivityStore.getState().finishEvent(assistantId);
-          delete activityAssistantIds[variantIndex];
-        }
-        useActivityStore.getState().addEvent({
-          id: `ve-${variantIndex}-${Date.now()}`,
-          type: "variantError",
-          label: `Option ${variantIndex + 1} failed: ${error.slice(0, 80)}`,
-          content: "",
-          variantIndex,
-          createdAt: Date.now(),
-          isStreaming: false,
-        });
-      },
-      onVariantCount: (count) => {
-        console.log(`Backend is using ${count} variants`);
-        resizeVariants(commit.hash, count);
-      },
-      onVariantModels: (models) => {
-        setVariantModels(commit.hash, models);
-      },
-      onThinking: (content, variantIndex, eventId) => {
-        if (!eventId) return;
-        lastThinkingEventIdRef.current[variantIndex] = eventId;
-        startAgentEvent(commit.hash, variantIndex, {
-          id: eventId,
-          type: "thinking",
-          status: "running",
-          startedAt: Date.now(),
-        });
-        appendAgentEventContent(commit.hash, variantIndex, eventId, content);
-        // Activity feed: create or append
-        const existingId = activityThinkingIds[variantIndex];
-        if (existingId && existingId === `activity-think-${variantIndex}-${eventId}`) {
-          useActivityStore.getState().appendContent(existingId, content);
-        } else {
-          // Finish old thinking event if switching to a new one
-          if (existingId) {
-            useActivityStore.getState().finishEvent(existingId);
-          }
-          const actId = `activity-think-${variantIndex}-${eventId}`;
-          activityThinkingIds[variantIndex] = actId;
-          useActivityStore.getState().addEvent({
-            id: actId,
-            type: "thinking",
-            label: "Thinking...",
-            content,
-            variantIndex,
-            createdAt: Date.now(),
-            isStreaming: true,
-          });
-        }
-      },
-      onAssistant: (content, variantIndex, eventId) => {
-        if (!eventId) return;
-        lastAssistantEventIdRef.current[variantIndex] = eventId;
-        startAgentEvent(commit.hash, variantIndex, {
-          id: eventId,
-          type: "assistant",
-          status: "running",
-          startedAt: Date.now(),
-        });
-        appendAgentEventContent(commit.hash, variantIndex, eventId, content);
-        // Activity feed: create or append
-        const existingId = activityAssistantIds[variantIndex];
-        if (existingId && existingId === `activity-asst-${variantIndex}-${eventId}`) {
-          useActivityStore.getState().appendContent(existingId, content);
-        } else {
-          if (existingId) {
-            useActivityStore.getState().finishEvent(existingId);
-          }
-          const actId = `activity-asst-${variantIndex}-${eventId}`;
-          activityAssistantIds[variantIndex] = actId;
-          useActivityStore.getState().addEvent({
-            id: actId,
-            type: "assistant",
-            label: "Assistant",
-            content,
-            variantIndex,
-            createdAt: Date.now(),
-            isStreaming: true,
-          });
-        }
-      },
-      onToolStart: (data, variantIndex, eventId) => {
-        if (!eventId) return;
-        const lastThinking = lastThinkingEventIdRef.current[variantIndex];
-        if (lastThinking && lastThinking !== eventId) {
-          finishThinkingEvent(variantIndex, "complete");
-        }
-        const lastAssistant = lastAssistantEventIdRef.current[variantIndex];
-        if (lastAssistant && lastAssistant !== eventId) {
-          finishAssistantEvent(variantIndex, "complete");
-        }
-        startAgentEvent(commit.hash, variantIndex, {
-          id: eventId,
-          type: "tool",
-          status: "running",
-          toolName: data?.name,
-          input: data?.input,
-          startedAt: Date.now(),
-        });
-        lastToolEventIdRef.current[variantIndex] = eventId;
-        // Finish any streaming thinking/assistant for this variant in the activity feed
-        const thinkingId = activityThinkingIds[variantIndex];
-        if (thinkingId) {
-          useActivityStore.getState().finishEvent(thinkingId, { label: "Thought" });
-          delete activityThinkingIds[variantIndex];
-        }
-        const assistantId = activityAssistantIds[variantIndex];
-        if (assistantId) {
-          useActivityStore.getState().finishEvent(assistantId);
-          delete activityAssistantIds[variantIndex];
-        }
-        useActivityStore.getState().addEvent({
-          id: `activity-tool-${variantIndex}-${eventId}`,
-          type: "toolStart",
-          label: data?.name ? `Running ${data.name}` : "Running tool",
-          content: "",
-          variantIndex,
-          createdAt: Date.now(),
-          isStreaming: true,
-        });
-      },
-      onToolResult: (data, variantIndex, eventId) => {
-        if (!eventId) return;
-        finishAgentEvent(commit.hash, variantIndex, eventId, {
-          status: data?.ok === false ? "error" : "complete",
-          output: data?.output,
-          endedAt: Date.now(),
-        });
-        if (lastToolEventIdRef.current[variantIndex] === eventId) {
-          delete lastToolEventIdRef.current[variantIndex];
-        }
-        // Update activity feed tool event
-        const actToolId = `activity-tool-${variantIndex}-${eventId}`;
-        const isError = data?.ok === false;
-        useActivityStore.getState().finishEvent(actToolId, {
-          type: isError ? "toolError" : "toolComplete",
-          label: isError
-            ? `Tool failed`
-            : `Tool completed`,
-        });
-      },
-      onCancel: (reason, errorMessage) => {
-        // Close any running agent events when the socket ends without per-event
-        // terminal messages, otherwise they remain stuck in "running" state.
-        finishInFlightEvents(reason === "request_failed" ? "error" : "complete");
-
-        if (reason === "request_failed" && commit.type === "ai_create") {
-          const latestCreateCommit = useProjectStore.getState().commits[commit.hash];
-          latestCreateCommit?.variants.forEach((variant, variantIndex) => {
-            if (variant.status === "generating") {
-              updateVariantStatus(
-                commit.hash,
-                variantIndex,
-                "error",
-                errorMessage || "Generation failed. Please retry."
-              );
-            }
-          });
-          setAppState(AppState.CODE_READY);
-          return;
-        }
-
-        cancelCodeGenerationAndReset(commit);
-      },
-      onComplete: () => {
-        finishInFlightEvents("complete");
-        setAppState(AppState.CODE_READY);
-      },
-    });
+    connectGenerationTask(commit, "start", nanoid(), requestParams);
   }
+
+  useEffect(() => {
+    const resumePendingTask = () => {
+      if (authLoading || document.visibilityState === "hidden") {
+        return;
+      }
+
+      if (
+        wsRef.current &&
+        wsRef.current.readyState !== WebSocket.CLOSED
+      ) {
+        return;
+      }
+
+      const pendingTask = loadPendingTaskSession();
+      if (!pendingTask) {
+        return;
+      }
+
+      const pendingCommit =
+        useProjectStore.getState().commits[pendingTask.commitHash];
+
+      if (!pendingCommit) {
+        clearActiveTask();
+        return;
+      }
+
+      connectGenerationTask(
+        pendingCommit,
+        "resume",
+        pendingTask.taskId
+      );
+    };
+
+    resumePendingTask();
+    window.addEventListener("focus", resumePendingTask);
+    document.addEventListener("visibilitychange", resumePendingTask);
+
+    return () => {
+      window.removeEventListener("focus", resumePendingTask);
+      document.removeEventListener("visibilitychange", resumePendingTask);
+      if (reconnectTimeoutRef.current !== null) {
+        window.clearTimeout(reconnectTimeoutRef.current);
+      }
+    };
+  }, [authLoading]);
 
   // Initial version creation
   function doCreate(

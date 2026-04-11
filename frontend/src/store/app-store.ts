@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
 import { AppState } from "../types";
 
 // Store for app-wide state
@@ -23,26 +24,37 @@ interface AppStore {
   clearSelectedElement: () => void;
 }
 
-export const useAppStore = create<AppStore>((set) => ({
-  appState: AppState.INITIAL,
-  setAppState: (state: AppState) => set({ appState: state }),
+export const useAppStore = create<AppStore>()(
+  persist(
+    (set) => ({
+      appState: AppState.INITIAL,
+      setAppState: (state: AppState) => set({ appState: state }),
 
-  // UI state
-  updateInstruction: "",
-  setUpdateInstruction: (instruction: string) =>
-    set({ updateInstruction: instruction }),
+      updateInstruction: "",
+      setUpdateInstruction: (instruction: string) =>
+        set({ updateInstruction: instruction }),
 
-  // Update images support
-  updateImages: [],
-  setUpdateImages: (images: string[]) => set({ updateImages: images }),
+      updateImages: [],
+      setUpdateImages: (images: string[]) => set({ updateImages: images }),
 
-  inSelectAndEditMode: false,
-  toggleInSelectAndEditMode: () =>
-    set((state) => ({ inSelectAndEditMode: !state.inSelectAndEditMode })),
-  disableInSelectAndEditMode: () => set({ inSelectAndEditMode: false }),
+      inSelectAndEditMode: false,
+      toggleInSelectAndEditMode: () =>
+        set((state) => ({ inSelectAndEditMode: !state.inSelectAndEditMode })),
+      disableInSelectAndEditMode: () => set({ inSelectAndEditMode: false }),
 
-  selectedElement: null,
-  setSelectedElement: (element: HTMLElement | null) =>
-    set({ selectedElement: element }),
-  clearSelectedElement: () => set({ selectedElement: null }),
-}));
+      selectedElement: null,
+      setSelectedElement: (element: HTMLElement | null) =>
+        set({ selectedElement: element }),
+      clearSelectedElement: () => set({ selectedElement: null }),
+    }),
+    {
+      name: "mirrorfast-app-store",
+      partialize: (state) => ({
+        appState: state.appState,
+        updateInstruction: state.updateInstruction,
+        updateImages: state.updateImages,
+        inSelectAndEditMode: state.inSelectAndEditMode,
+      }),
+    },
+  ),
+);

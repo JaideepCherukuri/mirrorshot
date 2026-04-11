@@ -38,6 +38,21 @@ export interface GenerationRequest {
   geminiApiKey?: string;
 }
 
+export type ClientWsRequest =
+  | {
+      action: "start";
+      taskId?: string;
+      request: GenerationRequest;
+    }
+  | {
+      action: "resume";
+      taskId: string;
+    }
+  | {
+      action: "cancel";
+      taskId: string;
+    };
+
 // WebSocket message types sent to the frontend
 export type WsMessageType =
   | "variantCount"
@@ -90,13 +105,13 @@ export interface ModelVariant {
 
 export const MODEL_VARIANTS: ModelVariant[] = [
   {
-    modelId: "gemini-3.1-pro-preview",
-    displayName: "Gemini 3.1 Pro (low thinking)",
-    thinkingBudget: 8192,
+    modelId: "gemini-3.1-flash-lite-preview",
+    displayName: "Gemini 3.1 Flash Lite",
+    thinkingBudget: 2048,
   },
   {
-    modelId: "gemini-3.1-flash-lite-preview",
-    displayName: "Gemini 3.1 Flash Lite (medium thinking)",
-    thinkingBudget: 16384,
+    modelId: "gemini-3.1-pro-preview",
+    displayName: "Gemini 3.1 Pro",
+    thinkingBudget: 4096,
   },
 ];

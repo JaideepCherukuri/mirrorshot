@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
 import {
   AgentEvent,
   Commit,
@@ -55,6 +56,7 @@ interface ProjectStore {
   ) => void;
   resizeVariants: (hash: CommitHash, count: number) => void;
   setVariantModels: (hash: CommitHash, models: string[]) => void;
+  resetCommitGenerationState: (hash: CommitHash) => void;
 
   startAgentEvent: (
     hash: CommitHash,
@@ -82,7 +84,9 @@ interface ProjectStore {
   resetExecutionConsoles: () => void;
 }
 
-export const useProjectStore = create<ProjectStore>((set) => ({
+export const useProjectStore = create<ProjectStore>()(
+  persist(
+    (set) => ({
   // Inputs and their setters
   inputMode: "image",
   setInputMode: (mode) => set({ inputMode: mode }),
@@ -356,6 +360,35 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         },
       };
     }),
+  resetCommitGenerationState: (hash: CommitHash) =>
+    set((state) => {
+      const commit = state.commits[hash];
+      if (!commit) return state;
+
+      const requestStartedAt = Date.now();
+
+      return {
+        commits: {
+          ...state.commits,
+          [hash]: {
+            ...commit,
+            variants: commit.variants.map((variant) => ({
+              ...variant,
+              code: "",
+              thinking: "",
+              requestStartedAt,
+              completedAt: undefined,
+              status: "generating" as VariantStatus,
+              errorMessage: undefined,
+              thinkingStartTime: Date.now(),
+              thinkingDuration: undefined,
+              agentEvents: [],
+            })),
+          },
+        },
+        executionConsoles: {},
+      };
+    }),
 
   startAgentEvent: (hash, numVariant, event) =>
     set((state) => {
@@ -455,4 +488,19 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       },
     })),
   resetExecutionConsoles: () => set({ executionConsoles: {} }),
-}));
+    }),
+    {
+      name: "mirrorfast-project-store",
+      partialize: (state) => ({
+        inputMode: state.inputMode,
+        referenceImages: state.referenceImages,
+        initialPrompt: state.initialPrompt,
+        assetsById: state.assetsById,
+        commits: state.commits,
+        head: state.head,
+        latestCommitHash: state.latestCommitHash,
+        executionConsoles: state.executionConsoles,
+      }),
+    },
+  ),
+);

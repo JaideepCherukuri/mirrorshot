@@ -8,6 +8,7 @@ export interface PromptContent {
   text: string;
   images: string[];
   videos: string[];
+  selectedElementHtml?: string;
 }
 
 export interface HistoryMessage {
@@ -103,7 +104,7 @@ export interface ModelVariant {
   thinkingBudget: number;
 }
 
-export const MODEL_VARIANTS: ModelVariant[] = [
+export const MODEL_CATALOG: ModelVariant[] = [
   {
     modelId: "gemini-3.1-flash-lite-preview",
     displayName: "Gemini 3.1 Flash Lite",
@@ -112,6 +113,6 @@ export const MODEL_VARIANTS: ModelVariant[] = [
   {
     modelId: "gemini-3.1-pro-preview",
     displayName: "Gemini 3.1 Pro",
-    thinkingBudget: 4096,
+    thinkingBudget: 8192,
   },
 ];

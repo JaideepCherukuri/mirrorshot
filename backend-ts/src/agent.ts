@@ -146,6 +146,9 @@ export interface AgentCallbacks {
 
 export interface RunAgentOptions {
   abortSignal?: AbortSignal;
+  maxToolTurns?: number;
+  maxStepCount?: number;
+  maxOutputTokens?: number;
 }
 
 export async function runAgent(
@@ -206,7 +209,11 @@ export async function runAgent(
     `${prefix}-${callbacks.variantIndex}-${++eventCounter}`;
 
   // Agent loop with tool calling
-  for (let turn = 0; turn < Math.min(MAX_TOOL_TURNS, 8); turn++) {
+  const maxToolTurns = Math.min(MAX_TOOL_TURNS, options.maxToolTurns ?? 8);
+  const maxStepCount = options.maxStepCount ?? MAX_STEP_COUNT;
+  const maxOutputTokens = options.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
+
+  for (let turn = 0; turn < maxToolTurns; turn++) {
     // Check if context needs compaction before each turn
     const estimatedTokens =
       estimateTokens(systemPrompt) + estimateMessageTokens(messages);
@@ -217,9 +224,9 @@ export async function runAgent(
       messages = await compactContext(messages, model, systemPrompt);
     }
 
-    console.log(
-      `[AGENT] Turn ${turn + 1}/${MAX_TOOL_TURNS} | model=${variant.modelId} | messages=${messages.length} | ~${estimateMessageTokens(messages)} tokens`,
-    );
+      console.log(
+      `[AGENT] Turn ${turn + 1}/${maxToolTurns} | model=${variant.modelId} | messages=${messages.length} | ~${estimateMessageTokens(messages)} tokens`,
+      );
 
     try {
       const result = streamText({
@@ -227,8 +234,8 @@ export async function runAgent(
         system: systemPrompt,
         messages,
         tools,
-        maxOutputTokens: MAX_OUTPUT_TOKENS,
-        stopWhen: stepCountIs(MAX_STEP_COUNT),
+        maxOutputTokens,
+        stopWhen: stepCountIs(maxStepCount),
         abortSignal: options.abortSignal,
         providerOptions: {
           google: {

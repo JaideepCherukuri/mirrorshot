@@ -2,12 +2,15 @@ import { randomUUID } from "crypto";
 import { createServer, IncomingMessage, ServerResponse } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { runAgent } from "./agent.js";
+import {
+  deriveGenerationStrategy,
+  isAcceptableGenerationResult,
+} from "./policy.js";
 import type {
   ClientWsRequest,
   GenerationRequest,
   WsMessage,
 } from "./types.js";
-import { MODEL_VARIANTS } from "./types.js";
 import {
   loginOrRegister,
   verifyToken,
@@ -18,10 +21,13 @@ import {
 } from "./auth.js";
 
 const PORT = parseInt(process.env.PORT || "7001", 10);
-const NUM_VARIANTS = 2;
+const DEFAULT_NUM_VARIANTS = 2;
 const APP_ERROR_WEB_SOCKET_CODE = 4332;
 const USER_CLOSE_WEB_SOCKET_CODE = 4333;
-const GENERATION_TIMEOUT_MS = 3 * 60 * 1000;
+const GENERATION_TIMEOUT_MS = parseInt(
+  process.env.GENERATION_TIMEOUT_MS || "0",
+  10,
+);
 const TASK_HEARTBEAT_MS = 15_000;
 const TASK_RETENTION_MS = 30 * 60 * 1000;
 
@@ -103,7 +109,8 @@ function startTaskHeartbeat(task: GenerationTask) {
       return;
     }
 
-    for (let variantIndex = 0; variantIndex < NUM_VARIANTS; variantIndex++) {
+    const strategy = deriveGenerationStrategy(task.request);
+    for (let variantIndex = 0; variantIndex < strategy.variantPlans.length; variantIndex++) {
       broadcastTaskMessage(task, {
         type: "status",
         value: "Still working on your generation...",
@@ -162,6 +169,13 @@ function attachSubscriber(task: GenerationTask, ws: WebSocket) {
 }
 
 function createLinkedAbortSignal(parent: AbortSignal, timeoutMs: number) {
+  if (!timeoutMs || timeoutMs <= 0) {
+    return {
+      signal: parent,
+      cleanup: () => undefined,
+    };
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => {
     controller.abort(new Error(`Generation timed out after ${timeoutMs / 1000} seconds.`));
@@ -189,7 +203,12 @@ async function handleGeneration(
   request: GenerationRequest,
   abortSignal: AbortSignal,
 ) {
-  const variants = MODEL_VARIANTS.slice(0, NUM_VARIANTS);
+  const strategy = deriveGenerationStrategy(request);
+  const variants = strategy.variantPlans.slice(0, DEFAULT_NUM_VARIANTS);
+
+  console.log(
+    `[TASK] strategy taskId=${task.id} kind=${strategy.kind} variants=${variants.length}`,
+  );
 
   broadcastTaskMessage(task, {
     type: "variantCount",
@@ -211,45 +230,82 @@ async function handleGeneration(
     });
   }
 
-  const tasks = variants.map(async (variant, index) => {
-    try {
-      const result = await runAgent(
-        request,
-        variant,
-        {
-          sendMessage: (msg) => broadcastTaskMessage(task, msg),
+  const tasks = variants.map(async (variantPlan, index) => {
+    let lastError: string | null = null;
+
+    for (let attemptIndex = 0; attemptIndex < variantPlan.attempts.length; attemptIndex++) {
+      const attempt = variantPlan.attempts[attemptIndex];
+
+      try {
+        if (attemptIndex > 0) {
+          broadcastTaskMessage(task, {
+            type: "status",
+            value: `Escalating to ${attempt.displayName}...`,
+            variantIndex: index,
+          });
+        }
+
+        console.log(
+          `[TASK] variant attempt taskId=${task.id} variant=${index} attempt=${attemptIndex + 1}/${variantPlan.attempts.length} model=${attempt.modelId} budget=${attempt.thinkingBudget}`,
+        );
+
+        const result = await runAgent(
+          request,
+          attempt,
+          {
+            sendMessage: (msg) => broadcastTaskMessage(task, msg),
+            variantIndex: index,
+          },
+          {
+            abortSignal,
+            maxToolTurns: attempt.maxToolTurns,
+            maxStepCount: attempt.maxStepCount,
+            maxOutputTokens: attempt.maxOutputTokens,
+          },
+        );
+
+        if (!isAcceptableGenerationResult(result)) {
+          lastError = "Generation output was too incomplete to accept.";
+          console.warn(
+            `[TASK] variant result rejected taskId=${task.id} variant=${index} model=${attempt.modelId}`,
+          );
+          continue;
+        }
+
+        broadcastTaskMessage(task, {
+          type: "variantComplete",
+          value: "Variant generation complete",
           variantIndex: index,
-        },
-        { abortSignal },
-      );
+        });
 
-      broadcastTaskMessage(task, {
-        type: "variantComplete",
-        value: "Variant generation complete",
-        variantIndex: index,
-      });
+        return result;
+      } catch (error: any) {
+        const errorMsg = error?.message || String(error);
+        lastError = abortSignal.aborted
+          ? errorMsg.includes("timed out")
+            ? "Generation timed out."
+            : "Generation cancelled."
+          : errorMsg;
+        const logError = lastError ?? errorMsg;
 
-      return result;
-    } catch (error: any) {
-      const errorMsg = error?.message || String(error);
-      const normalizedError = abortSignal.aborted
-        ? errorMsg.includes("timed out")
-          ? "Generation timed out. Please retry with a simpler screenshot."
-          : "Generation cancelled."
-        : errorMsg;
-
-      console.error(
-        `[TASK] variant failure taskId=${task.id} variant=${index} error=${normalizedError.substring(0, 300)}`,
-      );
-
-      broadcastTaskMessage(task, {
-        type: "variantError",
-        value: normalizedError.substring(0, 500),
-        variantIndex: index,
-      });
-
-      return null;
+        console.error(
+          `[TASK] variant failure taskId=${task.id} variant=${index} model=${attempt.modelId} error=${logError.substring(0, 300)}`,
+        );
+      }
     }
+
+    const normalizedError = abortSignal.aborted
+      ? lastError || "Generation cancelled."
+      : lastError || "All model attempts failed.";
+
+    const errorText = normalizedError.substring(0, 500);
+    broadcastTaskMessage(task, {
+      type: "variantError",
+      value: errorText,
+      variantIndex: index,
+    });
+
+    return null;
   });
 
   const results = await Promise.allSettled(tasks);

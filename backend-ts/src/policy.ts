@@ -128,7 +128,7 @@ export function deriveGenerationStrategy(
         },
       ],
       visualEvaluationMode: "fast-precheck",
-      minimumVisualScore: 0.88,
+      minimumVisualScore: 0.9,
       fastRejectVisualScore: 0.72,
     };
   }

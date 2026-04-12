@@ -36,10 +36,6 @@ const PORT = parseInt(process.env.PORT || "7001", 10);
 const DEFAULT_NUM_VARIANTS = 2;
 const APP_ERROR_WEB_SOCKET_CODE = 4332;
 const USER_CLOSE_WEB_SOCKET_CODE = 4333;
-const GENERATION_TIMEOUT_MS = parseInt(
-  process.env.GENERATION_TIMEOUT_MS || "0",
-  10,
-);
 const TASK_HEARTBEAT_MS = 15_000;
 const TASK_HEARTBEAT_IDLE_MS = 45_000;
 const TASK_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -339,36 +335,6 @@ function attachPersistedTaskSubscriber(
   });
 }
 
-function createLinkedAbortSignal(parent: AbortSignal, timeoutMs: number) {
-  if (!timeoutMs || timeoutMs <= 0) {
-    return {
-      signal: parent,
-      cleanup: () => undefined,
-    };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => {
-    controller.abort(new Error(`Generation timed out after ${timeoutMs / 1000} seconds.`));
-  }, timeoutMs);
-
-  const forwardAbort = () => controller.abort(parent.reason);
-
-  if (parent.aborted) {
-    forwardAbort();
-  } else {
-    parent.addEventListener("abort", forwardAbort, { once: true });
-  }
-
-  return {
-    signal: controller.signal,
-    cleanup: () => {
-      clearTimeout(timeout);
-      parent.removeEventListener("abort", forwardAbort);
-    },
-  };
-}
-
 function appendAttemptGuidance(
   request: GenerationRequest,
   extraInstruction: string | null,
@@ -534,10 +500,9 @@ async function handleGeneration(
     for (let attemptIndex = 0; attemptIndex < variantPlan.attempts.length; attemptIndex++) {
       const attempt = variantPlan.attempts[attemptIndex];
       const isFinalAttempt = attemptIndex === variantPlan.attempts.length - 1;
-      const maxRefinementPasses =
-        request.inputMode === "image" && isFinalAttempt
-          ? Number.POSITIVE_INFINITY
-          : Math.max(1, attempt.maxRefinementPasses);
+      const maxRefinementPasses = isFinalAttempt
+        ? Number.POSITIVE_INFINITY
+        : Math.max(1, attempt.maxRefinementPasses);
       let attemptRequest = applyAttemptControls(
         latestDraftCode.trim()
           ? buildRefinementRequest(request, latestDraftCode, feedbackInstruction)
@@ -556,7 +521,10 @@ async function handleGeneration(
           } else if (refinementPass > 0) {
             broadcastTaskMessage(task, {
               type: "status",
-              value: `Refining with ${attempt.displayName}...`,
+              value:
+                isFinalAttempt && refinementPass > 0 && refinementPass % 3 === 0
+                  ? `Continuing refinement with ${attempt.displayName} until visual score reaches ${(strategy.minimumVisualScore * 100).toFixed(0)}%...`
+                  : `Refining with ${attempt.displayName}...`,
               variantIndex: index,
             });
           }
@@ -713,11 +681,10 @@ async function handleGeneration(
           return result;
         } catch (error: any) {
           const errorMsg = error?.message || String(error);
-          lastError = abortSignal.aborted
-            ? errorMsg.includes("timed out")
-              ? "Generation timed out."
-              : "Generation cancelled."
-            : errorMsg;
+          if (abortSignal.aborted) {
+            throw error;
+          }
+          lastError = errorMsg;
           rememberDraft(getLatestVariantCode(task, index), null);
           if (latestDraftCode.trim()) {
             attemptRequest = applyAttemptControls(
@@ -781,11 +748,12 @@ async function handleGeneration(
   ).length;
 
   if (successes === 0) {
+    if (abortSignal.aborted) {
+      return successes;
+    }
     broadcastTaskMessage(task, {
       type: "error",
-      value: abortSignal.aborted
-        ? "Generation ended before any option finished."
-        : "Error generating code. Please retry.",
+      value: "Generation ended unexpectedly before any option produced a usable draft.",
       variantIndex: 0,
     });
   }
@@ -807,13 +775,12 @@ async function startTask(task: GenerationTask) {
     `[TASK] starting taskId=${task.id} mode=${task.request.generationType} input=${task.request.inputMode}`,
   );
 
-  const { signal, cleanup } = createLinkedAbortSignal(
-    task.abortController.signal,
-    GENERATION_TIMEOUT_MS,
-  );
-
   try {
-    const successes = await handleGeneration(task, task.request, signal);
+    const successes = await handleGeneration(
+      task,
+      task.request,
+      task.abortController.signal,
+    );
 
     if (task.abortController.signal.aborted) {
       finalizeTask(
@@ -837,8 +804,6 @@ async function startTask(task: GenerationTask) {
     });
 
     finalizeTask(task, "error", APP_ERROR_WEB_SOCKET_CODE, "Internal server error");
-  } finally {
-    cleanup();
   }
 }
 

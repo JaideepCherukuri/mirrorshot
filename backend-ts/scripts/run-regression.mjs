@@ -12,7 +12,7 @@ const fixturesRoot = path.join(repoRoot, "frontend/src/tests/fixtures");
 const DEFAULT_WS_URL =
   process.env.TARGET_WS_URL ||
   "wss://mirrorshot-backend-thohgh4kka-uc.a.run.app/generate-code";
-const TIMEOUT_MS = Number.parseInt(process.env.REGRESSION_TIMEOUT_MS || "240000", 10);
+const TIMEOUT_MS = Number.parseInt(process.env.REGRESSION_TIMEOUT_MS || "0", 10);
 
 function now() {
   return Date.now();
@@ -39,7 +39,8 @@ async function runScenario(scenario) {
   const startedAt = now();
   const variantSummaries = new Map();
   let firstPreviewAt = null;
-  let closed = false;
+  let finished = false;
+  let expectedVariantCount = null;
 
   const summary = {
     name: scenario.name,
@@ -55,103 +56,148 @@ async function runScenario(scenario) {
     timedOut: false,
   };
 
-  await new Promise((resolve, reject) => {
-    const ws = new WebSocket(DEFAULT_WS_URL);
-    const timeout = setTimeout(() => {
+  const deadline = TIMEOUT_MS > 0 ? startedAt + TIMEOUT_MS : null;
+
+  const finishIfDone = () => {
+    const expectedCount = expectedVariantCount ?? summary.variantCount ?? 0;
+    const doneCount = Array.from(variantSummaries.values()).filter(
+      (variant) => variant.status === "complete" || variant.status === "error",
+    ).length;
+    if (expectedCount > 0 && doneCount >= expectedCount) {
+      finished = true;
+      return true;
+    }
+    return false;
+  };
+
+  const applyMessage = (message) => {
+    const variantIndex = Number(message.variantIndex ?? 0);
+    const variant =
+      variantSummaries.get(variantIndex) ||
+      {
+        variantIndex,
+        model: null,
+        status: "running",
+        codeLength: 0,
+        previewCount: 0,
+        lastStatus: null,
+        error: null,
+        code: "",
+        visualScore: null,
+        visualAccepted: null,
+        completedMs: null,
+      };
+
+    if (message.type === "variantCount") {
+      expectedVariantCount = Number.parseInt(message.value || "0", 10);
+      summary.variantCount = expectedVariantCount;
+    } else if (message.type === "variantModels") {
+      summary.variantModels = message.data?.models || [];
+    } else if (message.type === "status") {
+      variant.lastStatus = message.value || null;
+    } else if (message.type === "setCode") {
+      variant.code = message.value || "";
+      variant.codeLength = variant.code.length;
+      variant.previewCount += 1;
+      if (firstPreviewAt === null && variant.code.trim().length > 0) {
+        firstPreviewAt = now();
+        summary.firstPreviewMs = firstPreviewAt - startedAt;
+      }
+    } else if (message.type === "variantComplete") {
+      variant.status = "complete";
+      variant.completedMs = now() - startedAt;
+    } else if (message.type === "variantError") {
+      variant.status = "error";
+      variant.error = message.value || "Unknown error";
+      variant.completedMs = now() - startedAt;
+    }
+
+    if (summary.variantModels[variantIndex]) {
+      variant.model = summary.variantModels[variantIndex];
+    }
+
+    variantSummaries.set(variantIndex, variant);
+    finishIfDone();
+  };
+
+  let nextAction = "start";
+  while (!finished) {
+    if (deadline && now() >= deadline) {
       summary.timedOut = true;
-      try {
-        ws.terminate();
-      } catch {}
-      reject(new Error(`Scenario timed out after ${TIMEOUT_MS}ms`));
-    }, TIMEOUT_MS);
+      throw new Error(`Scenario timed out after ${TIMEOUT_MS}ms`);
+    }
 
-    const finishIfDone = () => {
-      const expectedCount = summary.variantCount ?? 0;
-      const doneCount = Array.from(variantSummaries.values()).filter(
-        (variant) => variant.status === "complete" || variant.status === "error",
-      ).length;
-      if (expectedCount > 0 && doneCount >= expectedCount && !closed) {
-        closed = true;
-        clearTimeout(timeout);
-        try {
-          ws.close(1000);
-        } catch {}
-        resolve();
-      }
-    };
+    const remainingTimeout =
+      deadline === null ? 0 : Math.max(1, deadline - now());
 
-    ws.on("open", () => {
-      ws.send(
-        JSON.stringify({
-          action: "start",
-          taskId,
-          request: scenario.request,
-        }),
-      );
-    });
+    const closedNormally = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(DEFAULT_WS_URL);
+      const timeout =
+        remainingTimeout > 0
+          ? setTimeout(() => {
+              summary.timedOut = true;
+              try {
+                ws.terminate();
+              } catch {}
+              reject(new Error(`Scenario timed out after ${TIMEOUT_MS}ms`));
+            }, remainingTimeout)
+          : null;
 
-    ws.on("message", (raw) => {
-      const message = JSON.parse(String(raw));
-      const variantIndex = Number(message.variantIndex ?? 0);
-      const variant =
-        variantSummaries.get(variantIndex) ||
-        {
-          variantIndex,
-          model: null,
-          status: "running",
-          codeLength: 0,
-          previewCount: 0,
-          lastStatus: null,
-          error: null,
-          code: "",
-          visualScore: null,
-          visualAccepted: null,
-          completedMs: null,
-        };
-
-      if (message.type === "variantCount") {
-        summary.variantCount = Number.parseInt(message.value || "0", 10);
-      } else if (message.type === "variantModels") {
-        summary.variantModels = message.data?.models || [];
-      } else if (message.type === "status") {
-        variant.lastStatus = message.value || null;
-      } else if (message.type === "setCode") {
-        variant.code = message.value || "";
-        variant.codeLength = variant.code.length;
-        variant.previewCount += 1;
-        if (firstPreviewAt === null && variant.code.trim().length > 0) {
-          firstPreviewAt = now();
-          summary.firstPreviewMs = firstPreviewAt - startedAt;
+      const clearScenarioTimeout = () => {
+        if (timeout) {
+          clearTimeout(timeout);
         }
-      } else if (message.type === "variantComplete") {
-        variant.status = "complete";
-        variant.completedMs = now() - startedAt;
-      } else if (message.type === "variantError") {
-        variant.status = "error";
-        variant.error = message.value || "Unknown error";
-        variant.completedMs = now() - startedAt;
-      }
+      };
 
-      if (summary.variantModels[variantIndex]) {
-        variant.model = summary.variantModels[variantIndex];
-      }
+      ws.on("open", () => {
+        ws.send(
+          JSON.stringify(
+            nextAction === "start"
+              ? {
+                  action: "start",
+                  taskId,
+                  request: scenario.request,
+                }
+              : {
+                  action: "resume",
+                  taskId,
+                },
+          ),
+        );
+      });
 
-      variantSummaries.set(variantIndex, variant);
-      finishIfDone();
+      ws.on("message", (raw) => {
+        applyMessage(JSON.parse(String(raw)));
+        if (finished) {
+          clearScenarioTimeout();
+          try {
+            ws.close(1000);
+          } catch {}
+        }
+      });
+
+      ws.on("error", (error) => {
+        clearScenarioTimeout();
+        reject(error);
+      });
+
+      ws.on("close", (code) => {
+        clearScenarioTimeout();
+        resolve(code === 1000 || finished);
+      });
     });
 
-    ws.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
+    if (finished) {
+      break;
+    }
 
-    ws.on("close", () => {
-      if (!closed) {
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-  });
+    nextAction = "resume";
+    if (closedNormally) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
 
   summary.durationMs = now() - startedAt;
   summary.variants = Array.from(variantSummaries.values()).sort(

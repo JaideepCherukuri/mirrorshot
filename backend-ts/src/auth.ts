@@ -1,6 +1,7 @@
 import { Firestore } from "@google-cloud/firestore";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { sanitizeForPersistence } from "./persistence.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "mirrorfast-jwt-secret-change-in-prod";
 const JWT_EXPIRY = "30d"; // Login persists for 30 days
@@ -8,6 +9,7 @@ const JWT_EXPIRY = "30d"; // Login persists for 30 days
 // Firestore client — uses Application Default Credentials on Cloud Run
 const db = new Firestore({
   projectId: process.env.GCLOUD_PROJECT || "gen-lang-client-0105190198",
+  ignoreUndefinedProperties: true,
 });
 
 const usersCollection = db.collection("mirrorfast_users");
@@ -222,7 +224,7 @@ export async function saveProject(
       await snapshotsCollection.doc(projectId).set({
         projectId,
         userId,
-        state,
+        state: sanitizeForPersistence(state),
         createdAt: existingCreatedAt,
         updatedAt: now,
         expiresAt,
@@ -244,7 +246,7 @@ export async function saveProject(
   await snapshotsCollection.doc(newProject.id).set({
     projectId: newProject.id,
     userId,
-    state,
+    state: sanitizeForPersistence(state),
     createdAt: now,
     updatedAt: now,
     expiresAt,
@@ -342,7 +344,9 @@ export async function deleteProject(
 export async function saveTaskSnapshot(
   snapshot: PersistedTaskSnapshot,
 ): Promise<void> {
-  await tasksCollection.doc(snapshot.taskId).set(snapshot, { merge: true });
+  await tasksCollection
+    .doc(snapshot.taskId)
+    .set(sanitizeForPersistence(snapshot), { merge: true });
 }
 
 export async function loadTaskSnapshot(

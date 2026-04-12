@@ -31,7 +31,7 @@ test("simple screenshot create uses image generation from the first pass and dee
   assert.equal(strategy.variantPlans[0].attempts[1].maxRefinementPasses, 4);
   assert.equal(strategy.variantPlans[1].attempts[1].maxRefinementPasses, 4);
   assert.equal(strategy.visualEvaluationMode, "fast-precheck");
-  assert.equal(strategy.minimumVisualScore, 0.88);
+  assert.equal(strategy.minimumVisualScore, 0.9);
   assert.equal(strategy.fastRejectVisualScore, 0.72);
 });
 

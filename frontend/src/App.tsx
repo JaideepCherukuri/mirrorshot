@@ -196,6 +196,9 @@ function App() {
   const activeTaskIdRef = useRef<string | null>(null);
   const hasHydratedRemoteProjectRef = useRef(false);
   const saveProjectTimeoutRef = useRef<number | null>(null);
+  const currentProjectIdRef = useRef<string | null>(currentProjectId);
+  const saveInFlightRef = useRef(false);
+  const saveQueuedRef = useRef(false);
   const lastThinkingEventIdRef = useRef<Record<number, string>>({});
   const lastAssistantEventIdRef = useRef<Record<number, string>>({});
   const lastToolEventIdRef = useRef<Record<number, string>>({});
@@ -310,6 +313,7 @@ function App() {
       });
 
       useActivityStore.getState().clearEvents();
+      currentProjectIdRef.current = projectId;
       setCurrentProjectId(projectId);
 
       if (pendingTaskSession) {
@@ -349,6 +353,7 @@ function App() {
   // Functions
   const reset = () => {
     clearActiveTask();
+    currentProjectIdRef.current = null;
     setCurrentProjectId(null);
     wsRef.current = null;
     setAppState(AppState.INITIAL);
@@ -1122,24 +1127,31 @@ function App() {
   }, [authLoading]);
 
   useEffect(() => {
+    currentProjectIdRef.current = currentProjectId;
+  }, [currentProjectId]);
+
+  const persistCurrentProject = useCallback(async () => {
     if (authLoading || !isLoggedIn) {
       return;
     }
 
-    const projectState = useProjectStore.getState();
-    const commitCount = Object.keys(projectState.commits).length;
+    const latestProjectState = useProjectStore.getState();
+    const commitCount = Object.keys(latestProjectState.commits).length;
     if (commitCount === 0) {
       return;
     }
 
-    if (saveProjectTimeoutRef.current !== null) {
-      window.clearTimeout(saveProjectTimeoutRef.current);
+    if (saveInFlightRef.current) {
+      saveQueuedRef.current = true;
+      return;
     }
 
-    saveProjectTimeoutRef.current = window.setTimeout(() => {
-      const latestProjectState = useProjectStore.getState();
+    saveInFlightRef.current = true;
+    try {
       const latestAppState = useAppStore.getState();
       const pendingTaskSession = loadPendingTaskSession();
+      const effectiveProjectId =
+        currentProjectIdRef.current ?? pendingTaskSession?.projectId ?? null;
       const state: PersistedProjectState = {
         projectStore: {
           inputMode: latestProjectState.inputMode,
@@ -1161,23 +1173,55 @@ function App() {
         savedAt: Date.now(),
       };
 
-      void saveProjectState(
-        currentProjectId,
+      const projectId = await saveProjectState(
+        effectiveProjectId,
         buildProjectTitle(
           latestProjectState.commits,
           latestProjectState.latestCommitHash
         ),
         settings.generatedCodeConfig,
         state
-      ).then((projectId) => {
-        if (projectId) {
-          setCurrentProjectId(projectId);
-          const currentPendingTask = loadPendingTaskSession();
-          if (currentPendingTask && currentPendingTask.projectId !== projectId) {
-            savePendingTaskSession({ ...currentPendingTask, projectId });
-          }
+      );
+
+      if (projectId) {
+        currentProjectIdRef.current = projectId;
+        setCurrentProjectId(projectId);
+        const currentPendingTask = loadPendingTaskSession();
+        if (currentPendingTask && currentPendingTask.projectId !== projectId) {
+          savePendingTaskSession({ ...currentPendingTask, projectId });
         }
-      });
+      }
+    } finally {
+      saveInFlightRef.current = false;
+      if (saveQueuedRef.current) {
+        saveQueuedRef.current = false;
+        void persistCurrentProject();
+      }
+    }
+  }, [
+    authLoading,
+    isLoggedIn,
+    settings.generatedCodeConfig,
+    setCurrentProjectId,
+  ]);
+
+  useEffect(() => {
+    if (authLoading || !isLoggedIn) {
+      return;
+    }
+
+    const projectState = useProjectStore.getState();
+    const commitCount = Object.keys(projectState.commits).length;
+    if (commitCount === 0) {
+      return;
+    }
+
+    if (saveProjectTimeoutRef.current !== null) {
+      window.clearTimeout(saveProjectTimeoutRef.current);
+    }
+
+    saveProjectTimeoutRef.current = window.setTimeout(() => {
+      void persistCurrentProject();
     }, 1200);
 
     return () => {
@@ -1186,7 +1230,15 @@ function App() {
         saveProjectTimeoutRef.current = null;
       }
     };
-  }, [authLoading, isLoggedIn, commits, head, appState, currentProjectId, settings.generatedCodeConfig, setCurrentProjectId]);
+  }, [
+    authLoading,
+    isLoggedIn,
+    commits,
+    head,
+    appState,
+    currentProjectId,
+    persistCurrentProject,
+  ]);
 
   // Initial version creation
   function doCreate(

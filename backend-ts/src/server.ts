@@ -389,8 +389,8 @@ function applyAttemptControls(
 
 function shouldEnableAssetToolsForRequest(
   request: GenerationRequest,
-  strategy: GenerationStrategy,
-  currentCode: string,
+  _strategy: GenerationStrategy,
+  _currentCode: string,
   phaseRecommendation: "layout" | "assets" | "polish" | null = null,
 ) {
   if (!request.isImageGenerationEnabled) {
@@ -398,21 +398,6 @@ function shouldEnableAssetToolsForRequest(
   }
 
   if (phaseRecommendation === "layout") {
-    return false;
-  }
-
-  const hasDraft =
-    currentCode.trim().length > 0 ||
-    Boolean(request.fileState?.content && request.fileState.content.trim().length > 0);
-  const isVisualCreate =
-    request.generationType === "create" &&
-    (request.inputMode === "image" || request.inputMode === "video");
-
-  if (isVisualCreate && !hasDraft) {
-    return false;
-  }
-
-  if (strategy.kind === "simple-clone" && request.inputMode === "image" && !hasDraft) {
     return false;
   }
 
@@ -445,17 +430,6 @@ function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
     "Do not rewrite stable sections.",
     "Tighten only the specific spacing, typography, sizing, and image placement mismatches that are still visible.",
     "Reuse any correct generated image URLs exactly as-is unless the image itself is the mismatch.",
-  ].join(" ");
-}
-
-function buildBootstrapDraftPrompt(targetScore: number) {
-  return [
-    `Bootstrap draft goal: produce the strongest possible first clone from the screenshot itself.`,
-    "Use create_file exactly once with a full page.",
-    "Do not use generate_images, remove_background, or edit_file in this bootstrap pass.",
-    "Replicate readable copy exactly when visible.",
-    "Make the first draft look like the same product, not a scaffold, wireframe, or simplified approximation.",
-    "Match the screenshot's actual layout, spacing, sizes, colors, typography, borders, shadows, and overlays as literally as possible.",
   ].join(" ");
 }
 
@@ -597,55 +571,6 @@ async function handleGeneration(
       const maxRefinementPasses = isFinalAttempt
         ? Number.POSITIVE_INFINITY
         : Math.max(1, attempt.maxRefinementPasses);
-
-      if (
-        attemptIndex === 0 &&
-        !latestDraftCode.trim() &&
-        request.generationType === "create" &&
-        request.inputMode === "image"
-      ) {
-        const bootstrapRequest = applyAttemptControls(
-          appendAttemptGuidance(
-            request,
-            buildBootstrapDraftPrompt(strategy.minimumVisualScore),
-          ),
-          false,
-        );
-
-        broadcastTaskMessage(task, {
-          type: "status",
-          value: `Bootstrapping first draft with ${attempt.displayName}...`,
-          variantIndex: index,
-        });
-
-        try {
-          const bootstrapResult = await runAgent(
-            bootstrapRequest,
-            attempt,
-            {
-              sendMessage: (msg) => broadcastTaskMessage(task, msg),
-              variantIndex: index,
-            },
-            {
-              taskId: task.id,
-              abortSignal,
-              maxToolTurns: 1,
-              maxStepCount: 4,
-              maxOutputTokens: attempt.maxOutputTokens,
-              allowedToolNames: ["create_file"],
-            },
-          );
-
-          if (bootstrapResult.trim()) {
-            rememberDraft(bootstrapResult, null);
-            latestDraftCode = bootstrapResult;
-          }
-        } catch (error: any) {
-          console.error(
-            `[TASK] bootstrap failure taskId=${task.id} variant=${index} model=${attempt.modelId} error=${String(error?.message || error).substring(0, 300)}`,
-          );
-        }
-      }
 
         let attemptRequest = applyAttemptControls(
           latestDraftCode.trim()

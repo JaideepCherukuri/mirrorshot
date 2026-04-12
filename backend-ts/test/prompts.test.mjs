@@ -56,13 +56,13 @@ test("create prompts include batched background-removal guidance across all crea
     if (inputMode === "image" || inputMode === "video") {
       assert.match(
         text,
-        /critical first-draft assets/i,
-        `expected ${inputMode} create prompt to preserve clone-first asset guidance`,
+        /do not block the initial complete HTML draft on them/i,
+        `expected ${inputMode} create prompt to keep asset tools available without blocking the initial draft`,
       );
       assert.match(
         text,
-        /single batched generate_images call immediately/i,
-        `expected ${inputMode} create prompt to allow one immediate batched asset pass`,
+        /single batched generate_images call/i,
+        `expected ${inputMode} create prompt to preserve batched asset guidance`,
       );
     }
   }

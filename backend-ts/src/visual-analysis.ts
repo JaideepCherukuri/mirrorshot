@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import type { GenerationRequest } from "./types.js";
 import { sourceToBuffer } from "./background-removal.js";
 
-const GROUNDING_MODEL = "gemini-3.1-pro-preview";
+const GROUNDING_MODEL = "gemini-3.1-flash-lite-preview";
 const CRITIQUE_MODEL = "gemini-3.1-flash-lite-preview";
 
 interface NormalizedRegion {

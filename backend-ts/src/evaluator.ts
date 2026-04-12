@@ -323,14 +323,13 @@ export function buildVisualCorrectionPrompt(result: VisualEvaluationResult) {
   const phaseInstruction =
     result.phaseRecommendation === "layout"
       ? [
-          "Correction mode: layout-first.",
-          "Do not spend the next turn on generate_images or remove_background until the page geometry, section sizing, spacing, and anchor positions are materially closer to the screenshot.",
-          "Use CSS, gradients, shapes, and placeholder asset slots to lock the structure first.",
+          "Correction mode: layout repair.",
+          "Make material corrections to page geometry, section sizing, spacing, and anchor positions, while still using any generated or transparent assets that are necessary for the screenshot clone to match more accurately.",
         ].join(" ")
       : result.phaseRecommendation === "assets"
         ? [
-            "Correction mode: asset-enrichment.",
-            "The layout is close enough that the next turn should batch every missing bespoke asset in one generate_images call, run remove_background in one batch when needed, and then reuse those returned URLs.",
+          "Correction mode: asset-enrichment.",
+          "The layout is close enough that the next turn should batch every missing bespoke asset in one generate_images call, run remove_background in one batch when needed, and then reuse those returned URLs.",
           ].join(" ")
         : result.phaseRecommendation === "polish"
           ? [

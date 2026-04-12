@@ -393,15 +393,10 @@ function shouldEnableAssetToolsForRequest(
   _currentCode: string,
   phaseRecommendation: "layout" | "assets" | "polish" | null = null,
 ) {
-  if (!request.isImageGenerationEnabled) {
-    return false;
-  }
-
-  if (phaseRecommendation === "layout") {
-    return false;
-  }
-
-  return true;
+  void _strategy;
+  void _currentCode;
+  void phaseRecommendation;
+  return request.isImageGenerationEnabled;
 }
 
 function buildIncompleteOutputPrompt() {
@@ -409,7 +404,7 @@ function buildIncompleteOutputPrompt() {
     "The previous attempt was incomplete and could not be accepted.",
     "Return a complete, runnable page instead of a partial fragment.",
     "Finish the full visible viewport with all required structure, styles, and content.",
-    "Lock the layout geometry first, then batch any truly required bespoke assets after the page is complete.",
+    "Use whatever combination of HTML, CSS, generated assets, and transparent cutouts is required to make the screenshot clone substantially more accurate in the next pass.",
   ].join(" ");
 }
 

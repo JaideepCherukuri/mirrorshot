@@ -56,12 +56,12 @@ test("create prompts include batched background-removal guidance across all crea
     if (inputMode === "image" || inputMode === "video") {
       assert.match(
         text,
-        /score-critical central assets|do not defer genuinely critical asset work/i,
-        `expected ${inputMode} create prompt to allow immediate critical asset generation in the first loop`,
+        /including in the first loop|Image tools are available from turn 1/i,
+        `expected ${inputMode} create prompt to allow immediate asset generation in the first loop`,
       );
       assert.match(
         text,
-        /single batched generate_images call/i,
+        /Use generate_images for missing assets when needed/i,
         `expected ${inputMode} create prompt to preserve batched asset guidance`,
       );
       assert.match(
@@ -71,7 +71,7 @@ test("create prompts include batched background-removal guidance across all crea
       );
       assert.match(
         text,
-        /Do not fill visible regions with generic placeholder panels|Do not use generic placeholder blocks/i,
+        /Do not replace discernible screenshot content with generic placeholders|Do not fill visible regions with generic placeholder panels|Do not use generic placeholder blocks/i,
         `expected ${inputMode} create prompt to discourage visible placeholder UI`,
       );
     }
@@ -107,7 +107,7 @@ test("update prompts include current file state even without prior history", asy
     .join("\n");
 
   assert.match(text, /Current file state:/);
-  assert.match(text, /reuse the returned transparent PNG URLs across later edits/i);
+  assert.match(text, /Reuse returned asset URLs across later edits/i);
   assert.match(text, /Refine the current file instead of restarting from scratch/i);
 });
 

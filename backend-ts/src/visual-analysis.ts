@@ -174,7 +174,7 @@ export async function buildScreenshotGroundingInstruction(
       "visibleTexts: array of up to 18 exact visible labels, chip texts, headings, CTA text, and search placeholder text that should be reproduced when legible.",
       "colorPalette: array of up to 8 short bullets naming key colors or gradients and where they appear.",
       "implementationSteps: array of up to 5 imperative instructions for the coding agent, ordered by what to build first.",
-      "criticalAssets: array of up to 5 concrete image-generation prompts for only the score-critical visible raster assets that must be present in the first draft. Each prompt should describe one asset with scale, crop, viewpoint, and background-removal needs. Return an empty array if bespoke generated assets are not needed.",
+      "criticalAssets: array of up to 2 concrete image-generation prompts for only the truly decisive visible raster assets whose absence would make the first draft unrecognizable. Do not list small secondary products, repeated decorative items, or imagery that can be approximated credibly with CSS, gradients, or existing generated assets. Each prompt should describe one asset with scale, crop, viewpoint, and background-removal needs. Return an empty array if bespoke generated assets are not needed.",
       "All x, y, width, and height values must be percentages of the viewport from 0 to 100.",
       "Focus heavily on relative size and positioning of major images/illustrations/products.",
       `User intent: ${request.prompt.text || "Recreate the screenshot faithfully."}`,
@@ -215,6 +215,7 @@ export async function buildScreenshotGroundingInstruction(
   return [
     "Use this screenshot-specific grounding brief before you write code.",
     ...sections,
+    "If a Critical first-draft assets list is provided, limit pre-create_file asset generation to that list unless the screenshot clearly requires more.",
     "Do not replace readable UI copy with generic substitute text.",
     "Match the relative size, anchor position, and overlap of large image assets before polishing minor details.",
   ].join("\n\n");

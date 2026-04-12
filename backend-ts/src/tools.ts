@@ -415,7 +415,7 @@ export function createTools(
   if (imageGenerationEnabled && hasImageProvider) {
     tools.generate_images = tool({
       description:
-        "Generate image URLs from prompts. Use when bespoke imagery helps the screenshot or video clone match more accurately. You can pass multiple prompts at once.",
+        "Generate image URLs from prompts. Use sparingly and only for a small number of critical, distinctive assets that materially affect fidelity. Do not block the first complete page on decorative image generation. You can pass multiple prompts at once.",
       inputSchema: z.object({
         prompts: z
           .array(z.string().describe("Prompt describing a single image to generate."))

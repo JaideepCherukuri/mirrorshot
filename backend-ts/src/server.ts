@@ -384,6 +384,26 @@ function appendAttemptGuidance(
   };
 }
 
+function buildRefinementRequest(
+  request: GenerationRequest,
+  currentCode: string,
+  extraInstruction: string | null,
+): GenerationRequest {
+  const refinedRequest = appendAttemptGuidance(request, extraInstruction);
+  const fileState = currentCode.trim()
+    ? {
+        path: request.fileState?.path || "index.html",
+        content: currentCode,
+      }
+    : request.fileState;
+
+  return {
+    ...refinedRequest,
+    generationType: "update",
+    fileState,
+  };
+}
+
 function applyAttemptControls(
   request: GenerationRequest,
   imageGenerationEnabled: boolean,
@@ -400,6 +420,7 @@ function buildIncompleteOutputPrompt() {
     "The previous attempt was incomplete and could not be accepted.",
     "Return a complete, runnable page instead of a partial fragment.",
     "Finish the full visible viewport with all required structure, styles, and content.",
+    "If the page needs bespoke raster imagery, generate every required asset in one generate_images call and reuse those URLs in later edits.",
   ].join(" ");
 }
 
@@ -483,8 +504,12 @@ async function handleGeneration(
     let lastError: string | null = null;
     let feedbackInstruction: string | null = null;
     let bestDraft: DraftCandidate | null = null;
+    let latestDraftCode = request.fileState?.content || "";
 
     const rememberDraft = (code: string, score: number | null = null) => {
+      if (code.trim()) {
+        latestDraftCode = code;
+      }
       bestDraft = chooseBetterDraft(bestDraft, {
         code,
         score,
@@ -493,99 +518,125 @@ async function handleGeneration(
 
     for (let attemptIndex = 0; attemptIndex < variantPlan.attempts.length; attemptIndex++) {
       const attempt = variantPlan.attempts[attemptIndex];
-      const attemptRequest = applyAttemptControls(
-        appendAttemptGuidance(request, feedbackInstruction),
+      const isFinalAttempt = attemptIndex === variantPlan.attempts.length - 1;
+      const maxRefinementPasses =
+        request.inputMode === "image" && isFinalAttempt
+          ? Number.POSITIVE_INFINITY
+          : Math.max(1, attempt.maxRefinementPasses);
+      let attemptRequest = applyAttemptControls(
+        latestDraftCode.trim()
+          ? buildRefinementRequest(request, latestDraftCode, feedbackInstruction)
+          : appendAttemptGuidance(request, feedbackInstruction),
         attempt.imageGenerationEnabled,
       );
 
-      try {
-        if (attemptIndex > 0) {
-          broadcastTaskMessage(task, {
-            type: "status",
-            value: `Escalating to ${attempt.displayName}...`,
-            variantIndex: index,
-          });
-        }
-
-        console.log(
-          `[TASK] variant attempt taskId=${task.id} variant=${index} attempt=${attemptIndex + 1}/${variantPlan.attempts.length} model=${attempt.modelId} budget=${attempt.thinkingBudget}`,
-        );
-
-        const result = await runAgent(
-          attemptRequest,
-          attempt,
-          {
-            sendMessage: (msg) => broadcastTaskMessage(task, msg),
-            variantIndex: index,
-          },
-          {
-            abortSignal,
-            maxToolTurns: attempt.maxToolTurns,
-            maxStepCount: attempt.maxStepCount,
-            maxOutputTokens: attempt.maxOutputTokens,
-          },
-        );
-
-        if (!isAcceptableGenerationResult(result)) {
-          lastError = "Generation output was too incomplete to accept.";
-          rememberDraft(result, null);
-          feedbackInstruction = buildIncompleteOutputPrompt();
-          console.warn(
-            `[TASK] variant result rejected taskId=${task.id} variant=${index} model=${attempt.modelId}`,
-          );
-          continue;
-        }
-
-        const useFastPrecheck =
-          strategy.visualEvaluationMode === "fast-precheck" &&
-          attemptIndex === 0;
-
-        if (useFastPrecheck) {
-          broadcastTaskMessage(task, {
-            type: "status",
-            value: "Running fast visual precheck...",
-            variantIndex: index,
-          });
-
-          try {
-            const quickEvaluation = await evaluateVisualFidelity(request, result, {
-              profile: "fast",
-              threshold: strategy.fastRejectVisualScore,
+      for (let refinementPass = 0; refinementPass < maxRefinementPasses; refinementPass++) {
+        try {
+          if (attemptIndex > 0 && refinementPass === 0) {
+            broadcastTaskMessage(task, {
+              type: "status",
+              value: `Escalating to ${attempt.displayName}...`,
+              variantIndex: index,
             });
-            if (quickEvaluation) {
-              const scorePercent = (quickEvaluation.score * 100).toFixed(1);
-              if (!quickEvaluation.accepted) {
-                lastError = quickEvaluation.summary;
-                rememberDraft(result, quickEvaluation.score);
-                feedbackInstruction = buildVisualCorrectionPrompt(quickEvaluation);
+          } else if (refinementPass > 0) {
+            broadcastTaskMessage(task, {
+              type: "status",
+              value: `Refining with ${attempt.displayName}...`,
+              variantIndex: index,
+            });
+          }
+
+          console.log(
+            `[TASK] variant attempt taskId=${task.id} variant=${index} attempt=${attemptIndex + 1}/${variantPlan.attempts.length} pass=${refinementPass + 1}/${Number.isFinite(maxRefinementPasses) ? maxRefinementPasses : "unbounded"} model=${attempt.modelId} budget=${attempt.thinkingBudget}`,
+          );
+
+          const result = await runAgent(
+            attemptRequest,
+            attempt,
+            {
+              sendMessage: (msg) => broadcastTaskMessage(task, msg),
+              variantIndex: index,
+            },
+            {
+              abortSignal,
+              maxToolTurns: attempt.maxToolTurns,
+              maxStepCount: attempt.maxStepCount,
+              maxOutputTokens: attempt.maxOutputTokens,
+            },
+          );
+
+          if (!isAcceptableGenerationResult(result)) {
+            lastError = "Generation output was too incomplete to accept.";
+            rememberDraft(result, null);
+            feedbackInstruction = buildIncompleteOutputPrompt();
+            attemptRequest = applyAttemptControls(
+              buildRefinementRequest(
+                request,
+                latestDraftCode || result,
+                feedbackInstruction,
+              ),
+              attempt.imageGenerationEnabled,
+            );
+            console.warn(
+              `[TASK] variant result rejected taskId=${task.id} variant=${index} model=${attempt.modelId}`,
+            );
+            continue;
+          }
+
+          rememberDraft(result, null);
+          latestDraftCode = result;
+          const useFastPrecheck =
+            strategy.visualEvaluationMode === "fast-precheck" &&
+            attemptIndex === 0 &&
+            refinementPass === 0;
+
+          if (useFastPrecheck) {
+            broadcastTaskMessage(task, {
+              type: "status",
+              value: "Running fast visual precheck...",
+              variantIndex: index,
+            });
+
+            try {
+              const quickEvaluation = await evaluateVisualFidelity(request, result, {
+                profile: "fast",
+                threshold: strategy.fastRejectVisualScore,
+              });
+              if (quickEvaluation) {
+                const scorePercent = (quickEvaluation.score * 100).toFixed(1);
+                if (!quickEvaluation.accepted) {
+                  lastError = quickEvaluation.summary;
+                  rememberDraft(result, quickEvaluation.score);
+                  feedbackInstruction = buildVisualCorrectionPrompt(quickEvaluation);
+                  attemptRequest = applyAttemptControls(
+                    buildRefinementRequest(request, result, feedbackInstruction),
+                    attempt.imageGenerationEnabled,
+                  );
+                  broadcastTaskMessage(task, {
+                    type: "status",
+                    value: `Fast visual score ${scorePercent}%, refining...`,
+                    variantIndex: index,
+                  });
+                  console.warn(
+                    `[TASK] fast visual precheck rejected taskId=${task.id} variant=${index} score=${quickEvaluation.score.toFixed(4)}`,
+                  );
+                  continue;
+                }
+
                 broadcastTaskMessage(task, {
                   type: "status",
-                  value: `Fast visual score ${scorePercent}%, refining...`,
+                  value: `Fast visual score ${scorePercent}%, running full check...`,
                   variantIndex: index,
                 });
-                console.warn(
-                  `[TASK] fast visual precheck rejected taskId=${task.id} variant=${index} score=${quickEvaluation.score.toFixed(4)}`,
-                );
-                continue;
               }
-
-              broadcastTaskMessage(task, {
-                type: "status",
-                value: `Fast visual score ${scorePercent}%, running full check...`,
-                variantIndex: index,
-              });
+            } catch (error: any) {
+              const errorMsg = error?.message || String(error);
+              console.error(
+                `[TASK] fast visual precheck failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
+              );
             }
-          } catch (error: any) {
-            const errorMsg = error?.message || String(error);
-            console.error(
-              `[TASK] fast visual precheck failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
-            );
           }
-        }
 
-        const shouldRunFullEvaluation = true;
-
-        if (shouldRunFullEvaluation) {
           broadcastTaskMessage(task, {
             type: "status",
             value: "Evaluating visual fidelity...",
@@ -603,6 +654,10 @@ async function handleGeneration(
                 lastError = evaluation.summary;
                 rememberDraft(result, evaluation.score);
                 feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
+                attemptRequest = applyAttemptControls(
+                  buildRefinementRequest(request, result, feedbackInstruction),
+                  attempt.imageGenerationEnabled,
+                );
                 broadcastTaskMessage(task, {
                   type: "status",
                   value: `Visual score ${scorePercent}%, refining...`,
@@ -626,28 +681,38 @@ async function handleGeneration(
               `[TASK] visual eval failure taskId=${task.id} variant=${index} error=${errorMsg.substring(0, 300)}`,
             );
           }
+
+          broadcastTaskMessage(task, {
+            type: "variantComplete",
+            value: "Variant generation complete",
+            variantIndex: index,
+          });
+
+          return result;
+        } catch (error: any) {
+          const errorMsg = error?.message || String(error);
+          lastError = abortSignal.aborted
+            ? errorMsg.includes("timed out")
+              ? "Generation timed out."
+              : "Generation cancelled."
+            : errorMsg;
+          rememberDraft(getLatestVariantCode(task, index), null);
+          if (latestDraftCode.trim()) {
+            attemptRequest = applyAttemptControls(
+              buildRefinementRequest(
+                request,
+                latestDraftCode,
+                feedbackInstruction || lastError,
+              ),
+              attempt.imageGenerationEnabled,
+            );
+          }
+          const logError = lastError ?? errorMsg;
+
+          console.error(
+            `[TASK] variant failure taskId=${task.id} variant=${index} model=${attempt.modelId} error=${logError.substring(0, 300)}`,
+          );
         }
-
-        broadcastTaskMessage(task, {
-          type: "variantComplete",
-          value: "Variant generation complete",
-          variantIndex: index,
-        });
-
-        return result;
-      } catch (error: any) {
-        const errorMsg = error?.message || String(error);
-        lastError = abortSignal.aborted
-          ? errorMsg.includes("timed out")
-            ? "Generation timed out."
-            : "Generation cancelled."
-          : errorMsg;
-        rememberDraft(getLatestVariantCode(task, index), null);
-        const logError = lastError ?? errorMsg;
-
-        console.error(
-          `[TASK] variant failure taskId=${task.id} variant=${index} model=${attempt.modelId} error=${logError.substring(0, 300)}`,
-        );
       }
     }
 

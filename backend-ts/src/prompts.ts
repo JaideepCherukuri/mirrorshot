@@ -99,7 +99,7 @@ function getStackPolicy(stack: Stack): string {
 
 function getImagePolicy(enabled: boolean): string {
   return enabled
-    ? "Use generate_images only when a small number of distinctive assets materially affect fidelity. Do not spend the first pass generating decorative artwork, generic album covers, stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use the generated image URL directly in your code and use descriptive prompts."
+    ? "When distinctive raster imagery materially affects fidelity, call generate_images early with every required asset prompt in a single batched request. Reuse any generated image URLs already present in the current file on later edits instead of regenerating them. Do not spend time generating decorative artwork, generic stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use the generated image URLs directly in your code and use descriptive prompts."
     : "Do not generate images. Use simple colored div placeholders instead of images.";
 }
 
@@ -120,21 +120,22 @@ export function buildPromptMessages(
   // System message is handled separately by AI SDK
   // Build user message based on input mode and generation type
 
-  if (generationType === "update" && history && history.length > 0) {
-    // Update flow: include conversation history
-    for (const h of history) {
-      if (h.role === "user") {
-        const parts: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [];
-        if (h.text) parts.push({ type: "text", text: h.text });
-        for (const img of h.images || []) {
-          parts.push({ type: "image", image: img });
+  if (generationType === "update") {
+    if (history && history.length > 0) {
+      for (const h of history) {
+        if (h.role === "user") {
+          const parts: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [];
+          if (h.text) parts.push({ type: "text", text: h.text });
+          for (const img of h.images || []) {
+            parts.push({ type: "image", image: img });
+          }
+          messages.push({ role: "user", content: parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts });
+        } else {
+          messages.push({ role: "assistant", content: h.text });
         }
-        messages.push({ role: "user", content: parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts });
-      } else {
-        messages.push({ role: "assistant", content: h.text });
       }
     }
-    // Current update request
+
     const updateParts: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [];
     if (prompt.text) updateParts.push({ type: "text", text: prompt.text });
     for (const img of prompt.images || []) {
@@ -146,7 +147,10 @@ export function buildPromptMessages(
         text: `\n\nCurrent file state:\nPath: ${fileState.path}\nContent:\n${fileState.content}`,
       });
     }
-    updateParts.push({ type: "text", text: `\n${stackPolicy}\n${imagePolicy}` });
+    updateParts.push({
+      type: "text",
+      text: `\n${stackPolicy}\n${imagePolicy}\nRefine the current file instead of restarting from scratch. Keep existing generated image URLs unless you are intentionally replacing a wrong asset.`,
+    });
     messages.push({ role: "user", content: updateParts });
   } else if (inputMode === "text") {
     // Text create

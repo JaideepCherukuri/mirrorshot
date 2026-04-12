@@ -11,6 +11,7 @@ export interface VariantAttemptPlan extends ModelVariant {
   maxStepCount: number;
   maxOutputTokens: number;
   imageGenerationEnabled: boolean;
+  maxRefinementPasses: number;
 }
 
 export interface VariantExecutionPlan {
@@ -36,6 +37,7 @@ function cloneModel(
     maxStepCount: 4,
     maxOutputTokens: 32768,
     imageGenerationEnabled: true,
+    maxRefinementPasses: 1,
     ...overrides,
   };
 }
@@ -87,7 +89,8 @@ export function deriveGenerationStrategy(
               maxToolTurns: 4,
               maxStepCount: 2,
               maxOutputTokens: 24576,
-              imageGenerationEnabled: false,
+              imageGenerationEnabled: true,
+              maxRefinementPasses: 2,
             }),
             cloneModel(PRO, {
               displayName: `${PRO.displayName} Recovery`,
@@ -96,6 +99,7 @@ export function deriveGenerationStrategy(
               maxStepCount: 3,
               maxOutputTokens: 32768,
               imageGenerationEnabled: true,
+              maxRefinementPasses: 4,
             }),
           ],
         },
@@ -108,7 +112,8 @@ export function deriveGenerationStrategy(
               maxToolTurns: 6,
               maxStepCount: 3,
               maxOutputTokens: 28672,
-              imageGenerationEnabled: false,
+              imageGenerationEnabled: true,
+              maxRefinementPasses: 2,
             }),
             cloneModel(PRO, {
               displayName: `${PRO.displayName} Recovery`,
@@ -117,6 +122,7 @@ export function deriveGenerationStrategy(
               maxStepCount: 3,
               maxOutputTokens: 32768,
               imageGenerationEnabled: true,
+              maxRefinementPasses: 4,
             }),
           ],
         },
@@ -138,6 +144,7 @@ export function deriveGenerationStrategy(
               thinkingBudget: 4096,
               maxToolTurns: 8,
               maxStepCount: 4,
+              maxRefinementPasses: 2,
             }),
           ],
         },
@@ -148,11 +155,13 @@ export function deriveGenerationStrategy(
               thinkingBudget: 2048,
               maxToolTurns: 6,
               maxStepCount: 3,
+              maxRefinementPasses: 2,
             }),
             cloneModel(PRO, {
               thinkingBudget: 4096,
               maxToolTurns: 8,
               maxStepCount: 4,
+              maxRefinementPasses: 2,
             }),
           ],
         },
@@ -180,6 +189,7 @@ export function deriveGenerationStrategy(
               maxToolTurns: request.inputMode === "video" ? 14 : 10,
               maxStepCount: 5,
               maxOutputTokens: 49152,
+              maxRefinementPasses: request.inputMode === "video" ? 5 : 4,
             }),
           ],
         },
@@ -190,12 +200,14 @@ export function deriveGenerationStrategy(
               thinkingBudget: 3072,
               maxToolTurns: 8,
               maxStepCount: 4,
+              maxRefinementPasses: 3,
             }),
             cloneModel(PRO, {
               thinkingBudget: 6144,
               maxToolTurns: 10,
               maxStepCount: 5,
               maxOutputTokens: 49152,
+              maxRefinementPasses: 4,
             }),
           ],
         },
@@ -211,18 +223,20 @@ export function deriveGenerationStrategy(
       {
         displayName: FLASH.displayName,
         attempts: [
-          cloneModel(FLASH, {
-            thinkingBudget: 2048,
-            maxToolTurns: 6,
-            maxStepCount: 3,
-          }),
-          cloneModel(PRO, {
-            thinkingBudget: 4096,
-            maxToolTurns: 8,
-            maxStepCount: 4,
-          }),
-        ],
-      },
+            cloneModel(FLASH, {
+              thinkingBudget: 2048,
+              maxToolTurns: 6,
+              maxStepCount: 3,
+              maxRefinementPasses: 2,
+            }),
+            cloneModel(PRO, {
+              thinkingBudget: 4096,
+              maxToolTurns: 8,
+              maxStepCount: 4,
+              maxRefinementPasses: 2,
+            }),
+          ],
+        },
     ],
     visualEvaluationMode: "always",
     minimumVisualScore: 0.8,

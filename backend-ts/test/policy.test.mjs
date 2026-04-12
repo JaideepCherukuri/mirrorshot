@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("simple screenshot create uses recovery attempts and stronger visual thresholds", async () => {
+test("simple screenshot create uses image generation from the first pass and deeper refinement", async () => {
   const { deriveGenerationStrategy } = await import("../dist/policy.js");
 
   const strategy = deriveGenerationStrategy({
@@ -22,10 +22,14 @@ test("simple screenshot create uses recovery attempts and stronger visual thresh
   assert.match(strategy.variantPlans[1].attempts[1].modelId, /pro/);
   assert.equal(strategy.variantPlans[0].attempts[0].thinkingBudget, 2048);
   assert.equal(strategy.variantPlans[1].attempts[0].thinkingBudget, 4096);
-  assert.equal(strategy.variantPlans[0].attempts[0].imageGenerationEnabled, false);
-  assert.equal(strategy.variantPlans[1].attempts[0].imageGenerationEnabled, false);
+  assert.equal(strategy.variantPlans[0].attempts[0].imageGenerationEnabled, true);
+  assert.equal(strategy.variantPlans[1].attempts[0].imageGenerationEnabled, true);
   assert.equal(strategy.variantPlans[0].attempts[1].imageGenerationEnabled, true);
   assert.equal(strategy.variantPlans[1].attempts[1].imageGenerationEnabled, true);
+  assert.equal(strategy.variantPlans[0].attempts[0].maxRefinementPasses, 2);
+  assert.equal(strategy.variantPlans[1].attempts[0].maxRefinementPasses, 2);
+  assert.equal(strategy.variantPlans[0].attempts[1].maxRefinementPasses, 4);
+  assert.equal(strategy.variantPlans[1].attempts[1].maxRefinementPasses, 4);
   assert.equal(strategy.visualEvaluationMode, "fast-precheck");
   assert.equal(strategy.minimumVisualScore, 0.88);
   assert.equal(strategy.fastRejectVisualScore, 0.72);

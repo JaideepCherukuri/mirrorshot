@@ -20,11 +20,12 @@ test("recoverTransparentPngFromWhiteBlack reconstructs alpha from white/black co
   const rgba = Buffer.from([
     255, 0, 0, 255,
     0, 0, 255, 128,
+    0, 255, 0, 10,
   ]);
 
   const base = sharp(rgba, {
     raw: {
-      width: 2,
+      width: 3,
       height: 1,
       channels: 4,
     },
@@ -32,7 +33,7 @@ test("recoverTransparentPngFromWhiteBlack reconstructs alpha from white/black co
 
   const white = await base.clone().flatten({ background: "#ffffff" }).png().toBuffer();
   const black = await base.clone().flatten({ background: "#000000" }).png().toBuffer();
-  const recovered = await recoverTransparentPngFromWhiteBlack(white, black, 2, 1);
+  const recovered = await recoverTransparentPngFromWhiteBlack(white, black, 3, 1);
   const { data } = await sharp(recovered).raw().toBuffer({ resolveWithObject: true });
 
   assert.ok(data[0] >= 250 && data[1] <= 5 && data[2] <= 5);
@@ -40,6 +41,11 @@ test("recoverTransparentPngFromWhiteBlack reconstructs alpha from white/black co
 
   assert.ok(data[4] <= 10 && data[5] <= 10 && data[6] >= 245);
   assert.ok(Math.abs(data[7] - 128) <= 12);
+
+  assert.equal(data[8], 0);
+  assert.equal(data[9], 0);
+  assert.equal(data[10], 0);
+  assert.equal(data[11], 0);
 });
 
 test("measureBorderBackgroundMatch detects solid borders", async () => {

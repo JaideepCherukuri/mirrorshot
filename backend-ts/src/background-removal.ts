@@ -6,6 +6,8 @@ const MAX_BACKGROUND_EDIT_ATTEMPTS = 3;
 const BORDER_SAMPLE_THICKNESS = 12;
 const BACKGROUND_COLOR_TOLERANCE = 18;
 const MIN_BORDER_MATCH_RATIO = 0.94;
+const MIN_ALPHA_BYTE = 24;
+const MAX_ALPHA_BYTE = 245;
 
 const WHITE_BACKGROUND_PROMPT = [
   "Edit this image by replacing the entire background with a pure solid white #FFFFFF background.",
@@ -226,10 +228,21 @@ export async function recoverTransparentPngFromWhiteBlack(
       Math.max(0, Math.min(1, blackB / alpha)),
     ];
 
+    const alphaByte = clampByte(alpha * 255);
+
+    if (alphaByte < MIN_ALPHA_BYTE) {
+      output[rgbaIndex] = 0;
+      output[rgbaIndex + 1] = 0;
+      output[rgbaIndex + 2] = 0;
+      output[rgbaIndex + 3] = 0;
+      continue;
+    }
+
     output[rgbaIndex] = clampByte(unpremultiplied[0] * 255);
     output[rgbaIndex + 1] = clampByte(unpremultiplied[1] * 255);
     output[rgbaIndex + 2] = clampByte(unpremultiplied[2] * 255);
-    output[rgbaIndex + 3] = clampByte(alpha * 255);
+    output[rgbaIndex + 3] =
+      alphaByte > MAX_ALPHA_BYTE ? 255 : alphaByte;
   }
 
   return sharp(output, {

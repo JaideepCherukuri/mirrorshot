@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import type { GenerationRequest } from "./types.js";
 import { sourceToBuffer } from "./background-removal.js";
 
-const GROUNDING_MODEL = "gemini-3.1-pro-preview";
+const GROUNDING_MODEL = "gemini-3.1-flash-lite-preview";
 const CRITIQUE_MODEL = "gemini-3.1-flash-lite-preview";
 
 interface NormalizedRegion {
@@ -195,28 +195,16 @@ export async function buildScreenshotGroundingInstruction(
     payload.overallLayout
       ? `Visual grounding: ${payload.overallLayout}`
       : null,
-    payload.assetPlacement?.length
-      ? `Image asset placement:\n- ${payload.assetPlacement.join("\n- ")}`
-      : null,
     payload.criticalGeometry?.length
-      ? `Critical geometry:\n- ${payload.criticalGeometry.join("\n- ")}`
+      ? `Critical geometry:\n- ${payload.criticalGeometry.slice(0, 4).join("\n- ")}`
       : null,
-    formatRegions("Major layout regions", payload.majorRegions),
-    formatRegions("Raster asset anchor boxes", payload.imageRegions),
+    formatRegions("Major layout regions", payload.majorRegions?.slice(0, 5)),
+    formatRegions("Raster asset anchor boxes", payload.imageRegions?.slice(0, 4)),
     payload.visibleTexts?.length
-      ? `Visible text to preserve when legible:\n- ${payload.visibleTexts.join("\n- ")}`
-      : null,
-    payload.colorPalette?.length
-      ? `Key colors and gradients:\n- ${payload.colorPalette.join("\n- ")}`
+      ? `Visible text to preserve when legible:\n- ${payload.visibleTexts.slice(0, 8).join("\n- ")}`
       : null,
     payload.criticalAssets?.length
-      ? `Critical first-draft assets:\n- ${payload.criticalAssets.join("\n- ")}`
-      : null,
-    payload.implementationSteps?.length
-      ? `Implementation order:\n- ${payload.implementationSteps.join("\n- ")}`
-      : null,
-    payload.fidelityRisks?.length
-      ? `Failure risks:\n- ${payload.fidelityRisks.join("\n- ")}`
+      ? `Critical first-draft assets:\n- ${payload.criticalAssets.slice(0, 3).join("\n- ")}`
       : null,
   ].filter(Boolean);
 

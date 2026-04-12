@@ -56,8 +56,8 @@ test("create prompts include batched background-removal guidance across all crea
     if (inputMode === "image" || inputMode === "video") {
       assert.match(
         text,
-        /do not block the initial complete HTML draft on them/i,
-        `expected ${inputMode} create prompt to keep asset tools available without blocking the initial draft`,
+        /score-critical central assets|do not defer genuinely critical asset work/i,
+        `expected ${inputMode} create prompt to allow immediate critical asset generation in the first loop`,
       );
       assert.match(
         text,

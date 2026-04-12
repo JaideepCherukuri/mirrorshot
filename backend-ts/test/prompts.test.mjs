@@ -74,11 +74,6 @@ test("create prompts include batched background-removal guidance across all crea
         /Do not fill visible regions with generic placeholder panels|Do not use generic placeholder blocks/i,
         `expected ${inputMode} create prompt to discourage visible placeholder UI`,
       );
-      assert.match(
-        text,
-        /Do not invent unrelated brands, logos, stock photos, emoji icons, sports graphics/i,
-        `expected ${inputMode} create prompt to discourage hallucinated visible content`,
-      );
     }
   }
 });

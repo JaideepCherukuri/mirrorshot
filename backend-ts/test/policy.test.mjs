@@ -24,8 +24,8 @@ test("simple screenshot create uses recovery attempts and stronger visual thresh
   assert.equal(strategy.variantPlans[1].attempts[0].thinkingBudget, 4096);
   assert.equal(strategy.variantPlans[0].attempts[0].imageGenerationEnabled, false);
   assert.equal(strategy.variantPlans[1].attempts[0].imageGenerationEnabled, false);
-  assert.equal(strategy.variantPlans[0].attempts[1].imageGenerationEnabled, false);
-  assert.equal(strategy.variantPlans[1].attempts[1].imageGenerationEnabled, false);
+  assert.equal(strategy.variantPlans[0].attempts[1].imageGenerationEnabled, true);
+  assert.equal(strategy.variantPlans[1].attempts[1].imageGenerationEnabled, true);
   assert.equal(strategy.visualEvaluationMode, "fast-precheck");
   assert.equal(strategy.minimumVisualScore, 0.88);
   assert.equal(strategy.fastRejectVisualScore, 0.72);

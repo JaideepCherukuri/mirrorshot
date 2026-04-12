@@ -2,10 +2,17 @@ import { tool } from "ai";
 import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
 import type { AgentFileState } from "./types.js";
+import {
+  BACKGROUND_REMOVAL_MODEL,
+  bufferToDataUrl,
+  removeBackgroundWithDualBackgroundMatting,
+  sourceToBuffer,
+} from "./background-removal.js";
 
 const IMAGE_GENERATION_MODEL = "gemini-3.1-flash-image-preview";
 const DEFAULT_IMAGE_GENERATION_CONCURRENCY = 3;
 const sharedGeneratedImageCache = new Map<string, string>();
+const sharedRemovedBackgroundCache = new Map<string, string>();
 const PREVIEW_EMIT_STEP = 120;
 
 export interface ToolProgressUpdate {
@@ -32,6 +39,11 @@ export interface CreateToolsOptions {
   imageCache?: Map<string, string>;
   openAiApiKey?: string;
   openAiBaseUrl?: string | null;
+  removeBackgroundEditor?: (input: {
+    prompt: string;
+    source: string;
+    abortSignal?: AbortSignal;
+  }) => Promise<string | null>;
 }
 
 function extractPartialJsonStringField(input: string, fieldName: string) {
@@ -147,6 +159,47 @@ async function generateImageWithGemini({
   for (const part of parts) {
     if (part.inlineData?.data) {
       const mime = part.inlineData.mimeType || "image/jpeg";
+      return `data:${mime};base64,${part.inlineData.data}`;
+    }
+  }
+
+  return null;
+}
+
+async function editImageWithGemini({
+  prompt,
+  source,
+  apiKey,
+}: {
+  prompt: string;
+  source: string;
+  apiKey: string;
+}) {
+  const genai = new GoogleGenAI({ apiKey });
+  const input = await sourceToBuffer(source);
+  const response = await genai.models.generateContent({
+    model: BACKGROUND_REMOVAL_MODEL,
+    contents: [
+      { text: prompt },
+      {
+        inlineData: {
+          mimeType: input.mimeType,
+          data: input.buffer.toString("base64"),
+        },
+      },
+    ],
+    config: {
+      responseModalities: ["IMAGE"],
+    },
+  });
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (!parts) {
+    return null;
+  }
+
+  for (const part of parts) {
+    if (part.inlineData?.data) {
+      const mime = part.inlineData.mimeType || "image/png";
       return `data:${mime};base64,${part.inlineData.data}`;
     }
   }
@@ -353,6 +406,9 @@ export function createTools(
   };
 
   const hasImageProvider = Boolean(geminiApiKey || options.openAiApiKey);
+  const hasBackgroundRemovalProvider = Boolean(
+    geminiApiKey || options.removeBackgroundEditor,
+  );
 
   if (imageGenerationEnabled && hasImageProvider) {
     tools.generate_images = tool({
@@ -538,7 +594,185 @@ export function createTools(
             failed: images.filter((image) => image.status === "failed").length,
             cacheHits,
           },
-          instruction: "Use the exact data URLs provided above in your img src attributes. Do not modify or shorten them.",
+          instruction: "Use the exact image URLs provided above in your img src attributes. Do not modify or shorten them.",
+        };
+      },
+    });
+
+  }
+
+  if (imageGenerationEnabled && hasBackgroundRemovalProvider) {
+    tools.remove_background = tool({
+      description:
+        "Remove backgrounds from existing image URLs and return transparent PNG URLs. Pass multiple image URLs at once when several assets need background removal.",
+      inputSchema: z.object({
+        image_urls: z
+          .array(z.string().describe("Image URL or data URL to make transparent."))
+          .describe("Images that need transparent backgrounds."),
+      }),
+      execute: async ({ image_urls }, execOptions) => {
+        const normalizedUrls = image_urls.map((url) => url.trim()).filter(Boolean);
+
+        if (normalizedUrls.length === 0) {
+          return {
+            images: [],
+            stats: {
+              total: 0,
+              generated: 0,
+              failed: 0,
+              cacheHits: 0,
+            },
+            instruction: "No image URLs were provided.",
+          };
+        }
+
+        const backgroundEditor =
+          options.removeBackgroundEditor ??
+          ((input: { prompt: string; source: string; abortSignal?: AbortSignal }) =>
+            editImageWithGemini({
+              prompt: input.prompt,
+              source: input.source,
+              apiKey: geminiApiKey,
+            }));
+
+        const emitProgress = (update: Omit<ToolProgressUpdate, "toolCallId" | "toolName">) => {
+          options.onToolProgress?.({
+            toolCallId: execOptions.toolCallId,
+            toolName: "remove_background",
+            ...update,
+          });
+        };
+
+        let completed = 0;
+        let cacheHits = 0;
+        const results = new Map<
+          string,
+          { resultUrl: string | null; status: "generated" | "failed"; cached: boolean }
+        >();
+
+        await mapWithConcurrency(
+          normalizedUrls,
+          Math.min(2, DEFAULT_IMAGE_GENERATION_CONCURRENCY),
+          async (imageUrl) => {
+            const cacheKey = buildImageCacheKey("remove-background", imageUrl);
+            const cachedUrl = sharedRemovedBackgroundCache.get(cacheKey);
+
+            if (cachedUrl) {
+              completed += 1;
+              cacheHits += 1;
+              results.set(imageUrl, {
+                resultUrl: cachedUrl,
+                status: "generated",
+                cached: true,
+              });
+              emitProgress({
+                message: `Using cached transparent asset ${completed}/${normalizedUrls.length}`,
+                completed,
+                total: normalizedUrls.length,
+                prompt: imageUrl,
+                status: "cache-hit",
+              });
+              return;
+            }
+
+            emitProgress({
+              message: `Removing background ${completed + 1}/${normalizedUrls.length}`,
+              completed,
+              total: normalizedUrls.length,
+              prompt: imageUrl,
+              status: "started",
+            });
+
+            try {
+              const removal = await removeBackgroundWithDualBackgroundMatting({
+                source: imageUrl,
+                editImage: backgroundEditor,
+                abortSignal: execOptions.abortSignal,
+              });
+              const rawSource = bufferToDataUrl(removal.transparentPng, "image/png");
+              const resultUrl =
+                options.normalizeImageUrl
+                  ? await options.normalizeImageUrl({
+                      prompt: "transparent-background",
+                      source: rawSource,
+                      abortSignal: execOptions.abortSignal,
+                    })
+                  : rawSource;
+
+              completed += 1;
+
+              if (resultUrl) {
+                sharedRemovedBackgroundCache.set(cacheKey, resultUrl);
+                results.set(imageUrl, {
+                  resultUrl,
+                  status: "generated",
+                  cached: false,
+                });
+                emitProgress({
+                  message: `Removed background ${completed}/${normalizedUrls.length}`,
+                  completed,
+                  total: normalizedUrls.length,
+                  prompt: imageUrl,
+                  status: "generated",
+                });
+                return;
+              }
+
+              results.set(imageUrl, {
+                resultUrl: null,
+                status: "failed",
+                cached: false,
+              });
+              emitProgress({
+                message: `Background removal failed ${completed}/${normalizedUrls.length}`,
+                completed,
+                total: normalizedUrls.length,
+                prompt: imageUrl,
+                status: "failed",
+              });
+            } catch (error) {
+              completed += 1;
+              console.error(`Background removal failed for "${imageUrl}":`, error);
+              results.set(imageUrl, {
+                resultUrl: null,
+                status: "failed",
+                cached: false,
+              });
+              emitProgress({
+                message: `Background removal failed ${completed}/${normalizedUrls.length}`,
+                completed,
+                total: normalizedUrls.length,
+                prompt: imageUrl,
+                status: "failed",
+              });
+            }
+          },
+        );
+
+        const images = normalizedUrls.map((imageUrl) => {
+          const result = results.get(imageUrl) || {
+            resultUrl: null,
+            status: "failed" as const,
+            cached: false,
+          };
+          return {
+            image_url: imageUrl,
+            result_url: result.resultUrl,
+            status: result.status,
+            cached: result.cached,
+          };
+        });
+
+        return {
+          images,
+          stats: {
+            total: images.length,
+            generated: images.filter((image) => image.status === "generated").length,
+            failed: images.filter((image) => image.status === "failed").length,
+            cacheHits,
+          },
+          instruction:
+            "Use the transparent PNG URLs returned above directly in your img src attributes.",
         };
       },
     });

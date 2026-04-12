@@ -136,6 +136,17 @@ function sanitizeToolInput(toolName: string, input: unknown) {
     };
   }
 
+  if (toolName === "remove_background") {
+    const value = (input || {}) as Record<string, unknown>;
+    const imageUrls = Array.isArray(value.image_urls)
+      ? value.image_urls.map((url) => String(url))
+      : [];
+    return {
+      count: imageUrls.length,
+      image_urls: imageUrls,
+    };
+  }
+
   return sanitizeValue(input);
 }
 
@@ -159,6 +170,27 @@ function sanitizeToolOutput(toolName: string, output: unknown) {
               rawUrl && !/^https?:\/\//i.test(rawUrl)
                 ? summarizeDataUrl(rawUrl)
                 : null,
+          };
+        })
+      : [];
+    return {
+      images,
+      stats: sanitizeValue(value.stats),
+    };
+  }
+
+  if (toolName === "remove_background") {
+    const value = (output || {}) as Record<string, unknown>;
+    const images = Array.isArray(value.images)
+      ? value.images.map((image) => {
+          const next = image as Record<string, unknown>;
+          return {
+            image_url:
+              typeof next.image_url === "string" ? next.image_url : null,
+            result_url:
+              typeof next.result_url === "string" ? next.result_url : null,
+            status: next.status,
+            cached: next.cached === true,
           };
         })
       : [];

@@ -39,7 +39,7 @@ test("create prompts include batched background-removal guidance across all crea
 
     assert.match(
       text,
-      /call remove_background on all relevant image URLs in one batched request/i,
+      /remove_background once in batch|call remove_background on all relevant image URLs in one batched request/i,
       `expected ${inputMode} create prompt to preserve remove_background batching guidance`,
     );
     assert.match(
@@ -49,15 +49,20 @@ test("create prompts include batched background-removal guidance across all crea
     );
     assert.match(
       text,
-      /reuse the returned transparent PNG URLs across later edits/i,
+      /reuse returned asset URLs across later edits|reuse the returned transparent PNG URLs across later edits/i,
       `expected ${inputMode} create prompt to preserve transparent asset reuse guidance`,
     );
 
     if (inputMode === "image" || inputMode === "video") {
       assert.match(
         text,
-        /do not call generate_images or remove_background before you have produced one complete first draft/i,
-        `expected ${inputMode} create prompt to enforce layout-first asset timing`,
+        /critical first-draft assets/i,
+        `expected ${inputMode} create prompt to preserve clone-first asset guidance`,
+      );
+      assert.match(
+        text,
+        /single batched generate_images call immediately/i,
+        `expected ${inputMode} create prompt to allow one immediate batched asset pass`,
       );
     }
   }

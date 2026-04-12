@@ -451,12 +451,14 @@ function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
 function buildBootstrapDraftPrompt(targetScore: number) {
   return [
     `Bootstrap draft goal: deliver one complete first viewport draft that is strong enough to plausibly clear ${(targetScore * 100).toFixed(0)}% visual fidelity without any later rescue.`,
-    "This is a geometry-first pass.",
+    "This is a clone-first pass.",
     "Use create_file exactly once with a full page.",
-    "Do not use edit_file, generate_images, or remove_background in this bootstrap pass.",
+    "If the screenshot grounding brief identifies critical first-draft assets, call generate_images exactly once with those prompts before create_file.",
+    "If any of those generated assets need transparency, call remove_background exactly once in batch before create_file.",
+    "Do not use edit_file in this bootstrap pass.",
     "Replicate readable copy exactly when visible.",
-    "Match the dominant overlay, banner, card, sheet, and chip geometry before polishing details.",
-    "If a raster asset is not available yet, represent it with a correctly sized placeholder block instead of inventing the wrong composition.",
+    "Make the first draft look like the same product, not a scaffold or wireframe.",
+    "Match the dominant overlay, banner, card, sheet, and chip geometry together with the score-critical visible assets.",
   ].join(" ");
 }
 
@@ -639,9 +641,13 @@ async function handleGeneration(
               taskId: task.id,
               abortSignal,
               maxToolTurns: 1,
-              maxStepCount: 1,
+              maxStepCount: 4,
               maxOutputTokens: attempt.maxOutputTokens,
-              allowedToolNames: ["create_file"],
+              allowedToolNames: [
+                "create_file",
+                "generate_images",
+                "remove_background",
+              ],
             },
           );
 

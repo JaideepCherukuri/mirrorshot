@@ -1,6 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+test("create prompts include batched background-removal guidance across all create modes", async () => {
+  const { buildPromptMessages } = await import("../dist/prompts.js");
+
+  for (const inputMode of ["text", "image", "video"]) {
+    const prompt =
+      inputMode === "text"
+        ? { text: "Create a product landing page.", images: [], videos: [] }
+        : inputMode === "image"
+          ? {
+              text: "Use floating sneaker cutouts.",
+              images: ["data:image/png;base64,abc"],
+              videos: [],
+            }
+          : {
+              text: "Use floating sneaker cutouts.",
+              images: [],
+              videos: ["data:video/mp4;base64,abc"],
+            };
+
+    const messages = buildPromptMessages(
+      inputMode,
+      "create",
+      "react_tailwind",
+      prompt,
+      true,
+    );
+
+    assert.equal(messages.length, 1);
+    const content = messages[0].content;
+    const text = Array.isArray(content)
+      ? content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n")
+      : content;
+
+    assert.match(
+      text,
+      /call remove_background on all relevant image URLs in one batched request/i,
+      `expected ${inputMode} create prompt to preserve remove_background batching guidance`,
+    );
+    assert.match(
+      text,
+      /reuse the returned transparent PNG URLs across later edits/i,
+      `expected ${inputMode} create prompt to preserve transparent asset reuse guidance`,
+    );
+  }
+});
+
 test("update prompts include current file state even without prior history", async () => {
   const { buildPromptMessages } = await import("../dist/prompts.js");
 

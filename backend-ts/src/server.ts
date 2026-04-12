@@ -462,6 +462,17 @@ function buildBootstrapDraftPrompt(targetScore: number) {
   ].join(" ");
 }
 
+function shouldEnableBootstrapAssetTools(request: GenerationRequest) {
+  if (!request.isImageGenerationEnabled) {
+    return false;
+  }
+
+  return (
+    request.generationType === "create" &&
+    (request.inputMode === "image" || request.inputMode === "video")
+  );
+}
+
 async function resolveOptionalInstruction(
   instructionPromise: Promise<string | null>,
   state: { value: string | null | undefined },
@@ -630,12 +641,16 @@ async function handleGeneration(
           );
         }
 
+        const bootstrapImageToolsEnabled = shouldEnableBootstrapAssetTools(
+          enrichedRequest,
+        );
+
         const bootstrapRequest = applyAttemptControls(
           appendAttemptGuidance(
             enrichedRequest,
             buildBootstrapDraftPrompt(strategy.minimumVisualScore),
           ),
-          false,
+          bootstrapImageToolsEnabled,
         );
 
         broadcastTaskMessage(task, {
@@ -655,14 +670,16 @@ async function handleGeneration(
             {
               taskId: task.id,
               abortSignal,
-              maxToolTurns: 1,
+              maxToolTurns: bootstrapImageToolsEnabled ? 3 : 1,
               maxStepCount: 4,
               maxOutputTokens: attempt.maxOutputTokens,
-              allowedToolNames: [
-                "create_file",
-                "generate_images",
-                "remove_background",
-              ],
+              allowedToolNames: bootstrapImageToolsEnabled
+                ? [
+                    "create_file",
+                    "generate_images",
+                    "remove_background",
+                  ]
+                : ["create_file"],
             },
           );
 

@@ -20,8 +20,8 @@ test("simple screenshot create uses image generation from the first pass and dee
   assert.match(strategy.variantPlans[1].attempts[0].modelId, /flash-lite/);
   assert.match(strategy.variantPlans[0].attempts[1].modelId, /pro/);
   assert.match(strategy.variantPlans[1].attempts[1].modelId, /pro/);
-  assert.equal(strategy.variantPlans[0].attempts[0].thinkingBudget, 2048);
-  assert.equal(strategy.variantPlans[1].attempts[0].thinkingBudget, 4096);
+  assert.equal(strategy.variantPlans[0].attempts[0].thinkingBudget, 6144);
+  assert.equal(strategy.variantPlans[1].attempts[0].thinkingBudget, 8192);
   assert.equal(strategy.variantPlans[0].attempts[0].imageGenerationEnabled, true);
   assert.equal(strategy.variantPlans[1].attempts[0].imageGenerationEnabled, true);
   assert.equal(strategy.variantPlans[0].attempts[1].imageGenerationEnabled, true);
@@ -30,6 +30,8 @@ test("simple screenshot create uses image generation from the first pass and dee
   assert.equal(strategy.variantPlans[1].attempts[0].maxRefinementPasses, 2);
   assert.equal(strategy.variantPlans[0].attempts[1].maxRefinementPasses, 4);
   assert.equal(strategy.variantPlans[1].attempts[1].maxRefinementPasses, 4);
+  assert.equal(strategy.variantPlans[0].attempts[1].thinkingBudget, 8192);
+  assert.equal(strategy.variantPlans[1].attempts[1].thinkingBudget, 8192);
   assert.equal(strategy.visualEvaluationMode, "fast-precheck");
   assert.equal(strategy.minimumVisualScore, 0.9);
   assert.equal(strategy.fastRejectVisualScore, 0.72);

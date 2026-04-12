@@ -200,6 +200,8 @@ ${stackPolicy}
 - Replicate the screenshot as closely as possible.
 - Pay close attention to background color, text color, font size, font family, padding, margin, border, etc. Match the colors and sizes exactly.
 - For mobile screenshots, do not include the device frame or browser chrome; focus only on the actual UI mockups.
+- Reproduce readable labels, badges, CTA text, search placeholder text, and chip copy exactly when they are visible. Do not replace them with generic substitutes.
+- Treat large overlays, bottom sheets, floating cards, and promo banners as geometry-critical. Match their top edge, height, width, corner radius, and overlap before polishing minor details.
 - ${imagePolicy}
 - Prioritize delivering a complete, working first draft quickly. Only spend extra time on bespoke imagery if it is actually needed for fidelity.
 - If some functionality requires a backend call, just mock the data instead.

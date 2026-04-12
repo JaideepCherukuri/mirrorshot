@@ -21,6 +21,9 @@ interface ScreenshotGroundingResult {
   fidelityRisks: string[];
   majorRegions?: NormalizedRegion[];
   imageRegions?: NormalizedRegion[];
+  visibleTexts?: string[];
+  colorPalette?: string[];
+  implementationSteps?: string[];
 }
 
 interface VisualCritiqueResult {
@@ -167,6 +170,9 @@ export async function buildScreenshotGroundingInstruction(
       "fidelityRisks: array of up to 3 bullets about the easiest ways to get a low visual score.",
       "majorRegions: array of up to 8 major visible blocks in normalized percentages with keys name, x, y, width, height, notes.",
       "imageRegions: array of up to 6 major raster/illustration/product/logo regions in normalized percentages with keys name, x, y, width, height, notes.",
+      "visibleTexts: array of up to 18 exact visible labels, chip texts, headings, CTA text, and search placeholder text that should be reproduced when legible.",
+      "colorPalette: array of up to 8 short bullets naming key colors or gradients and where they appear.",
+      "implementationSteps: array of up to 5 imperative instructions for the coding agent, ordered by what to build first.",
       "All x, y, width, and height values must be percentages of the viewport from 0 to 100.",
       "Focus heavily on relative size and positioning of major images/illustrations/products.",
       `User intent: ${request.prompt.text || "Recreate the screenshot faithfully."}`,
@@ -195,6 +201,15 @@ export async function buildScreenshotGroundingInstruction(
       : null,
     formatRegions("Major layout regions", payload.majorRegions),
     formatRegions("Raster asset anchor boxes", payload.imageRegions),
+    payload.visibleTexts?.length
+      ? `Visible text to preserve when legible:\n- ${payload.visibleTexts.join("\n- ")}`
+      : null,
+    payload.colorPalette?.length
+      ? `Key colors and gradients:\n- ${payload.colorPalette.join("\n- ")}`
+      : null,
+    payload.implementationSteps?.length
+      ? `Implementation order:\n- ${payload.implementationSteps.join("\n- ")}`
+      : null,
     payload.fidelityRisks?.length
       ? `Failure risks:\n- ${payload.fidelityRisks.join("\n- ")}`
       : null,
@@ -207,6 +222,7 @@ export async function buildScreenshotGroundingInstruction(
   return [
     "Use this screenshot-specific grounding brief before you write code.",
     ...sections,
+    "Do not replace readable UI copy with generic substitute text.",
     "Match the relative size, anchor position, and overlap of large image assets before polishing minor details.",
   ].join("\n\n");
 }

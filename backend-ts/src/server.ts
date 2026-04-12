@@ -6,6 +6,7 @@ import {
   buildVisualCorrectionPrompt,
   evaluateVisualFidelity,
 } from "./evaluator.js";
+import { buildScreenshotGroundingInstruction } from "./visual-analysis.js";
 import {
   deriveGenerationStrategy,
   isAcceptableGenerationResult,
@@ -463,6 +464,18 @@ async function handleGeneration(
   request: GenerationRequest,
   abortSignal: AbortSignal,
 ) {
+  const screenshotGroundingInstruction = await buildScreenshotGroundingInstruction(
+    request,
+  ).catch((error) => {
+    console.error(
+      `[TASK] screenshot grounding failed taskId=${task.id} error=${String(error).substring(0, 300)}`,
+    );
+    return null;
+  });
+  const enrichedRequest = appendAttemptGuidance(
+    request,
+    screenshotGroundingInstruction,
+  );
   const strategy = deriveGenerationStrategy(request);
   const variants = strategy.variantPlans.slice(0, DEFAULT_NUM_VARIANTS);
 
@@ -515,8 +528,8 @@ async function handleGeneration(
         : Math.max(1, attempt.maxRefinementPasses);
       let attemptRequest = applyAttemptControls(
         latestDraftCode.trim()
-          ? buildRefinementRequest(request, latestDraftCode, feedbackInstruction)
-          : appendAttemptGuidance(request, feedbackInstruction),
+          ? buildRefinementRequest(enrichedRequest, latestDraftCode, feedbackInstruction)
+          : appendAttemptGuidance(enrichedRequest, feedbackInstruction),
         attempt.imageGenerationEnabled,
       );
 
@@ -565,7 +578,7 @@ async function handleGeneration(
             feedbackInstruction = buildIncompleteOutputPrompt();
             attemptRequest = applyAttemptControls(
               buildRefinementRequest(
-                request,
+                enrichedRequest,
                 latestDraftCode || result,
                 feedbackInstruction,
               ),
@@ -603,7 +616,11 @@ async function handleGeneration(
                   rememberDraft(result, quickEvaluation.score);
                   feedbackInstruction = buildVisualCorrectionPrompt(quickEvaluation);
                   attemptRequest = applyAttemptControls(
-                    buildRefinementRequest(request, result, feedbackInstruction),
+                    buildRefinementRequest(
+                      enrichedRequest,
+                      result,
+                      feedbackInstruction,
+                    ),
                     attempt.imageGenerationEnabled,
                   );
                   broadcastTaskMessage(task, {
@@ -638,7 +655,7 @@ async function handleGeneration(
           });
 
           try {
-            const evaluation = await evaluateVisualFidelity(request, result, {
+            const evaluation = await evaluateVisualFidelity(enrichedRequest, result, {
               profile: "full",
               threshold: strategy.minimumVisualScore,
             });
@@ -668,7 +685,7 @@ async function handleGeneration(
                 }
                 attemptRequest = applyAttemptControls(
                   buildRefinementRequest(
-                    request,
+                    enrichedRequest,
                     strongerPriorDraft,
                     feedbackInstruction,
                   ),
@@ -715,7 +732,7 @@ async function handleGeneration(
           if (latestDraftCode.trim()) {
             attemptRequest = applyAttemptControls(
               buildRefinementRequest(
-                request,
+                enrichedRequest,
                 latestDraftCode,
                 feedbackInstruction || lastError,
               ),

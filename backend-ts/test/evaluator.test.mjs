@@ -50,9 +50,11 @@ test("visual scorer penalizes materially different images", async () => {
     totalPixels: result.totalPixels,
     viewport: result.viewport,
     summary: "too different",
+    critique: ["hero image is too large and shifted right"],
   });
   assert.match(prompt, /visual fidelity score/i);
   assert.match(prompt, /layout geometry/i);
+  assert.match(prompt, /hero image is too large and shifted right/i);
 });
 
 test("fast profile requires a stricter visual score than full profile", async () => {

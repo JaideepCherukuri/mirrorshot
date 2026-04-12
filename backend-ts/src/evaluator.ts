@@ -2,6 +2,7 @@ import puppeteer, { type Browser } from "puppeteer";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import type { GenerationRequest } from "./types.js";
+import { generateVisualCritique } from "./visual-analysis.js";
 
 const DEFAULT_VISUAL_SCORE_THRESHOLD = parseFloat(
   process.env.VISUAL_EVAL_MIN_SCORE || "0.78",
@@ -56,6 +57,7 @@ export interface VisualEvaluationResult {
   totalPixels: number;
   viewport: { width: number; height: number };
   summary: string;
+  critique: string[];
 }
 
 function clampDimension(value: number) {
@@ -323,6 +325,7 @@ export function buildVisualCorrectionPrompt(result: VisualEvaluationResult) {
     `Approximately ${mismatchPercent}% of pixels still differ in the ${result.viewport.width}x${result.viewport.height} viewport.`,
     "Rebuild the page so the first viewport matches the screenshot more precisely.",
     "Focus on exact layout geometry, spacing, typography, colors, borders, shadows, alignment, and image treatment.",
+    ...(result.critique || []).map((item) => `Priority fix: ${item}`),
     "Do not add or remove sections unless the screenshot clearly shows them.",
   ].join(" ");
 }
@@ -355,6 +358,15 @@ export async function evaluateVisualFidelity(
   );
   const score = scorePngBuffers(sourceBuffer, candidateBuffer);
   const accepted = score.score >= (options?.threshold ?? config.scoreThreshold);
+  const critique =
+    !accepted && profile === "full"
+      ? (await generateVisualCritique({
+          sourcePngBuffer: sourceBuffer,
+          candidatePngBuffer: candidateBuffer,
+          request,
+          score: score.score,
+        }).catch(() => null)) || []
+      : [];
 
   return {
     applicable: true,
@@ -364,6 +376,7 @@ export async function evaluateVisualFidelity(
     mismatchPixels: score.mismatchPixels,
     totalPixels: score.totalPixels,
     viewport,
+    critique,
     summary: accepted
       ? `Visual score ${(score.score * 100).toFixed(1)}%, accepted.`
       : `Visual score ${(score.score * 100).toFixed(1)}%, below ${(DEFAULT_VISUAL_SCORE_THRESHOLD * 100).toFixed(0)}% threshold.`,

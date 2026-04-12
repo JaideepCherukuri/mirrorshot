@@ -451,26 +451,13 @@ function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
 function buildBootstrapDraftPrompt(targetScore: number) {
   return [
     `Bootstrap draft goal: deliver one complete first viewport draft that is strong enough to plausibly clear ${(targetScore * 100).toFixed(0)}% visual fidelity without any later rescue.`,
-    "This is a clone-first pass.",
+    "This is a direct screenshot-to-code pass.",
     "Use create_file exactly once with a full page.",
-    "If the screenshot grounding brief identifies critical first-draft assets, call generate_images exactly once with those prompts before create_file.",
-    "If any of those generated assets need transparency, call remove_background exactly once in batch before create_file.",
-    "Do not use edit_file in this bootstrap pass.",
+    "Do not use generate_images, remove_background, or edit_file in this bootstrap pass.",
     "Replicate readable copy exactly when visible.",
-    "Make the first draft look like the same product, not a scaffold or wireframe.",
-    "Match the dominant overlay, banner, card, sheet, and chip geometry together with the score-critical visible assets.",
+    "Make the first draft look like the same product, not a scaffold, wireframe, or simplified approximation.",
+    "Match the dominant overlay, banner, card, sheet, chip geometry, colors, and typography in the screenshot itself.",
   ].join(" ");
-}
-
-function shouldEnableBootstrapAssetTools(request: GenerationRequest) {
-  if (!request.isImageGenerationEnabled) {
-    return false;
-  }
-
-  return (
-    request.generationType === "create" &&
-    (request.inputMode === "image" || request.inputMode === "video")
-  );
 }
 
 async function resolveOptionalInstruction(
@@ -560,15 +547,7 @@ async function handleGeneration(
       screenshotGroundingState.value = null;
       return null;
     });
-  const initialGroundingInstruction = await resolveOptionalInstruction(
-    screenshotGroundingInstructionPromise,
-    screenshotGroundingState,
-    2500,
-  );
-  let enrichedRequest = appendAttemptGuidance(
-    request,
-    initialGroundingInstruction,
-  );
+  let enrichedRequest = request;
   const strategy = deriveGenerationStrategy(request);
   const variants = strategy.variantPlans.slice(0, DEFAULT_NUM_VARIANTS);
 
@@ -626,31 +605,12 @@ async function handleGeneration(
         request.generationType === "create" &&
         request.inputMode === "image"
       ) {
-        const bootstrapGroundingInstruction = await resolveOptionalInstruction(
-          screenshotGroundingInstructionPromise,
-          screenshotGroundingState,
-          3500,
-        );
-        if (
-          bootstrapGroundingInstruction &&
-          !enrichedRequest.prompt.text.includes(bootstrapGroundingInstruction)
-        ) {
-          enrichedRequest = appendAttemptGuidance(
-            request,
-            bootstrapGroundingInstruction,
-          );
-        }
-
-        const bootstrapImageToolsEnabled = shouldEnableBootstrapAssetTools(
-          enrichedRequest,
-        );
-
         const bootstrapRequest = applyAttemptControls(
           appendAttemptGuidance(
-            enrichedRequest,
+            request,
             buildBootstrapDraftPrompt(strategy.minimumVisualScore),
           ),
-          bootstrapImageToolsEnabled,
+          false,
         );
 
         broadcastTaskMessage(task, {
@@ -670,16 +630,10 @@ async function handleGeneration(
             {
               taskId: task.id,
               abortSignal,
-              maxToolTurns: bootstrapImageToolsEnabled ? 3 : 1,
+              maxToolTurns: 1,
               maxStepCount: 4,
               maxOutputTokens: attempt.maxOutputTokens,
-              allowedToolNames: bootstrapImageToolsEnabled
-                ? [
-                    "create_file",
-                    "generate_images",
-                    "remove_background",
-                  ]
-                : ["create_file"],
+              allowedToolNames: ["create_file"],
             },
           );
 

@@ -195,20 +195,19 @@ ${stackPolicy}
     for (const img of prompt.images) {
       parts.push({ type: "image", image: img });
     }
-    let userText = `Generate code for a web page that looks exactly like this screenshot.
+    let userText = `Generate code for a web page that looks exactly like the provided screenshot.
 
-- Replicate the screenshot as closely as possible.
-- Pay close attention to background color, text color, font size, font family, padding, margin, border, etc. Match the colors and sizes exactly.
-- For mobile screenshots, do not include the device frame or browser chrome; focus only on the actual UI mockups.
-- Reproduce readable labels, badges, CTA text, search placeholder text, and chip copy exactly when they are visible. Do not replace them with generic substitutes.
-- Treat large overlays, bottom sheets, floating cards, and promo banners as geometry-critical. Match their top edge, height, width, corner radius, and overlap before polishing minor details.
-- If the screenshot grounding brief identifies critical first-draft assets, use them in the first draft instead of deferring them.
+${stackPolicy}
+
+## Replication instructions
+
+- Make sure the app looks exactly like the screenshot.
+- Use the exact text from the screenshot.
+- Match the layout, spacing, sizing, typography, colors, borders, shadows, and imagery as closely as possible.
+- For mobile screenshots, do not include the device frame or browser chrome; focus only on the actual UI mockup.
 - ${imagePolicy}
-- Prioritize delivering a complete, faithful first draft. Only spend extra time on bespoke imagery if it is actually needed for fidelity.
 - If some functionality requires a backend call, just mock the data instead.
-- MAKE THE APP FUNCTIONAL using JavaScript.
-
-${stackPolicy}`;
+- MAKE THE APP FUNCTIONAL using JavaScript.`;
     if (prompt.text) userText += `\n\nAdditional instructions: ${prompt.text}`;
     parts.push({ type: "text", text: userText });
     messages.push({ role: "user", content: parts });

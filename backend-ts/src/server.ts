@@ -450,13 +450,12 @@ function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
 
 function buildBootstrapDraftPrompt(targetScore: number) {
   return [
-    `Bootstrap draft goal: deliver one complete first viewport draft that is strong enough to plausibly clear ${(targetScore * 100).toFixed(0)}% visual fidelity without any later rescue.`,
-    "This is a direct screenshot-to-code pass.",
+    `Bootstrap draft goal: produce the strongest possible first clone from the screenshot itself.`,
     "Use create_file exactly once with a full page.",
     "Do not use generate_images, remove_background, or edit_file in this bootstrap pass.",
     "Replicate readable copy exactly when visible.",
     "Make the first draft look like the same product, not a scaffold, wireframe, or simplified approximation.",
-    "Match the dominant overlay, banner, card, sheet, chip geometry, colors, and typography in the screenshot itself.",
+    "Match the screenshot's actual layout, spacing, sizes, colors, typography, borders, shadows, and overlays as literally as possible.",
   ].join(" ");
 }
 

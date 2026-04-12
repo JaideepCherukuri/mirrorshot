@@ -69,6 +69,11 @@ test("create prompts include batched background-removal guidance across all crea
         /full visible viewport|underlying screen content behind sheets, modals, overlays/i,
         `expected ${inputMode} create prompt to require cloning the whole visible viewport`,
       );
+      assert.match(
+        text,
+        /Do not fill visible regions with generic placeholder panels|Do not use generic placeholder blocks/i,
+        `expected ${inputMode} create prompt to discourage visible placeholder UI`,
+      );
     }
   }
 });

@@ -5,6 +5,10 @@ import {
   type ProjectInfo,
 } from "../../lib/auth";
 import {
+  loadCachedProjects,
+  saveCachedProjects,
+} from "../../lib/session-cache";
+import {
   LuFilm,
   LuImage,
   LuRefreshCw,
@@ -66,7 +70,9 @@ export default function HistoryDisplay({
   onDeleteSavedProject,
 }: HistoryDisplayProps) {
   const isLoggedIn = useAuthStore((state) => state.isLoggedIn);
-  const [savedProjects, setSavedProjects] = useState<ProjectInfo[]>([]);
+  const [savedProjects, setSavedProjects] = useState<ProjectInfo[]>(
+    () => loadCachedProjects()
+  );
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
@@ -80,6 +86,7 @@ export default function HistoryDisplay({
     setLoadingProjects(true);
     try {
       const projects = await fetchProjects();
+      saveCachedProjects(projects);
       setSavedProjects(projects);
     } finally {
       setLoadingProjects(false);
@@ -97,7 +104,7 @@ export default function HistoryDisplay({
 
     const interval = window.setInterval(() => {
       void refreshProjects();
-    }, 10000);
+    }, 60000);
 
     return () => window.clearInterval(interval);
   }, [isLoggedIn, refreshProjects]);

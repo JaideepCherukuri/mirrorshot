@@ -18,6 +18,12 @@ import {
   savePendingTaskSession,
   type PendingTaskSession,
 } from "./lib/task-session";
+import {
+  loadCachedProjectState,
+  loadCachedProjects,
+  removeCachedProject,
+  saveCachedProjectState,
+} from "./lib/session-cache";
 import LoginDialog from "./components/auth/LoginDialog";
 import { USER_CLOSE_WEB_SOCKET_CODE } from "./constants";
 import toast from "react-hot-toast";
@@ -196,6 +202,7 @@ function App() {
   const activeTaskIdRef = useRef<string | null>(null);
   const hasHydratedRemoteProjectRef = useRef(false);
   const saveProjectTimeoutRef = useRef<number | null>(null);
+  const localCacheTimeoutRef = useRef<number | null>(null);
   const currentProjectIdRef = useRef<string | null>(currentProjectId);
   const saveInFlightRef = useRef(false);
   const saveQueuedRef = useRef(false);
@@ -349,6 +356,75 @@ function App() {
     setAppState(AppState.CODE_READY);
     return true;
   };
+
+  const buildCachedProjectInfo = useCallback(
+    (
+      projectId: string,
+      state: PersistedProjectState,
+      overrides?: Partial<import("./lib/auth").ProjectInfo>
+    ) => {
+      const projectStore = state.projectStore || {};
+      const appStore = state.appStore || {};
+      const existing =
+        loadCachedProjects().find((project) => project.id === projectId) || null;
+      const title =
+        overrides?.title ||
+        buildProjectTitle(
+          projectStore.commits || {},
+          projectStore.latestCommitHash || projectStore.head || null
+        );
+      const updatedAt = overrides?.updatedAt || new Date().toISOString();
+      const pendingTaskId =
+        overrides?.pendingTaskId ??
+        state.pendingTaskSession?.taskId ??
+        existing?.pendingTaskId ??
+        null;
+      const taskStatus =
+        overrides?.taskStatus ??
+        (appStore.appState === AppState.CODING
+          ? "running"
+          : existing?.taskStatus ?? null);
+
+      return {
+        id: projectId,
+        title,
+        stack:
+          overrides?.stack ||
+          existing?.stack ||
+          settings.generatedCodeConfig,
+        createdAt: overrides?.createdAt || existing?.createdAt || updatedAt,
+        updatedAt,
+        inputMode:
+          overrides?.inputMode ??
+          projectStore.inputMode ??
+          existing?.inputMode ??
+          null,
+        previewImage:
+          overrides?.previewImage ??
+          projectStore.referenceImages?.[0] ??
+          existing?.previewImage ??
+          null,
+        taskStatus,
+        pendingTaskId,
+      };
+    },
+    [settings.generatedCodeConfig]
+  );
+
+  const cacheProjectSnapshot = useCallback(
+    (
+      projectId: string,
+      state: PersistedProjectState,
+      overrides?: Partial<import("./lib/auth").ProjectInfo>
+    ) => {
+      saveCachedProjectState(projectId, {
+        project: buildCachedProjectInfo(projectId, state, overrides),
+        state,
+        cachedAt: Date.now(),
+      });
+    },
+    [buildCachedProjectInfo]
+  );
 
   // Functions
   const reset = () => {
@@ -918,12 +994,6 @@ function App() {
   }
 
   const openSavedProject = useCallback(async (projectId: string) => {
-    const loaded = await loadProjectState(projectId);
-    if (!loaded) {
-      toast.error("Could not open that saved session.");
-      return false;
-    }
-
     if (
       wsRef.current &&
       wsRef.current.readyState !== WebSocket.CLOSED
@@ -935,10 +1005,38 @@ function App() {
     wsRef.current = null;
     clearActiveTask();
 
-    const pendingTaskSession = applyPersistedProjectState(
-      projectId,
-      loaded.state as PersistedProjectState
-    );
+    const cached = loadCachedProjectState<PersistedProjectState>(projectId);
+    const useCachedOnly =
+      cached &&
+      cached.project.taskStatus !== "running" &&
+      cached.project.taskStatus !== "pending" &&
+      Date.now() - cached.cachedAt < 60_000;
+
+    let pendingTaskSession: PendingTaskSession | null = null;
+
+    if (cached) {
+      pendingTaskSession = applyPersistedProjectState(projectId, cached.state);
+    }
+
+    let loaded = null;
+    if (!useCachedOnly) {
+      loaded = await loadProjectState(projectId);
+      if (!loaded && !cached) {
+        toast.error("Could not open that saved session.");
+        return false;
+      }
+      if (loaded) {
+        pendingTaskSession = applyPersistedProjectState(
+          projectId,
+          loaded.state as PersistedProjectState
+        );
+        cacheProjectSnapshot(
+          projectId,
+          loaded.state as PersistedProjectState,
+          loaded.project
+        );
+      }
+    }
 
     hasHydratedRemoteProjectRef.current = true;
     setIsHistoryOpen(false);
@@ -956,7 +1054,7 @@ function App() {
 
     toast.success("Opened saved session");
     return true;
-  }, [applyPersistedProjectState]);
+  }, [applyPersistedProjectState, cacheProjectSnapshot]);
 
   const deleteSavedProject = useCallback(async (projectId: string) => {
     const deleted = await deleteProjectApi(projectId);
@@ -964,6 +1062,7 @@ function App() {
       toast.error("Could not delete that session.");
       return false;
     }
+    removeCachedProject(projectId);
 
     if (currentProjectId === projectId) {
       if (
@@ -1039,6 +1138,44 @@ function App() {
     let cancelled = false;
 
     void (async () => {
+      const cachedProjects = loadCachedProjects();
+      const cachedCurrent =
+        (currentProjectId
+          ? loadCachedProjectState<PersistedProjectState>(currentProjectId)
+          : null) ||
+        (cachedProjects[0]
+          ? loadCachedProjectState<PersistedProjectState>(cachedProjects[0].id)
+          : null);
+
+      if (cachedCurrent && !cancelled) {
+        const pendingTaskSession = applyPersistedProjectState(
+          cachedCurrent.project.id,
+          cachedCurrent.state
+        );
+        if (pendingTaskSession) {
+          const pendingCommit =
+            useProjectStore.getState().commits[pendingTaskSession.commitHash];
+          if (pendingCommit) {
+            connectGenerationTask(
+              pendingCommit,
+              "resume",
+              pendingTaskSession.taskId
+            );
+          }
+        }
+      }
+
+      const shouldFetchRemote =
+        !cachedCurrent ||
+        Date.now() - cachedCurrent.cachedAt > 60_000 ||
+        cachedCurrent.project.taskStatus === "running" ||
+        cachedCurrent.project.taskStatus === "pending";
+
+      if (!shouldFetchRemote) {
+        hasHydratedRemoteProjectRef.current = true;
+        return;
+      }
+
       const projects = await fetchProjects();
       if (cancelled) return;
 
@@ -1060,6 +1197,11 @@ function App() {
         latestProject.id,
         loaded.state as PersistedProjectState
       );
+      cacheProjectSnapshot(
+        latestProject.id,
+        loaded.state as PersistedProjectState,
+        latestProject
+      );
       if (pendingTaskSession) {
         const pendingCommit =
           useProjectStore.getState().commits[pendingTaskSession.commitHash];
@@ -1078,7 +1220,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [applyPersistedProjectState, authLoading, isLoggedIn]);
+  }, [applyPersistedProjectState, authLoading, cacheProjectSnapshot, currentProjectId, isLoggedIn]);
 
   useEffect(() => {
     const resumePendingTask = () => {
@@ -1173,6 +1315,10 @@ function App() {
         savedAt: Date.now(),
       };
 
+      if (effectiveProjectId) {
+        cacheProjectSnapshot(effectiveProjectId, state);
+      }
+
       const projectId = await saveProjectState(
         effectiveProjectId,
         buildProjectTitle(
@@ -1186,6 +1332,11 @@ function App() {
       if (projectId) {
         currentProjectIdRef.current = projectId;
         setCurrentProjectId(projectId);
+        cacheProjectSnapshot(projectId, state, {
+          taskStatus:
+            latestAppState.appState === AppState.CODING ? "running" : null,
+          pendingTaskId: pendingTaskSession?.taskId ?? null,
+        });
         const currentPendingTask = loadPendingTaskSession();
         if (currentPendingTask && currentPendingTask.projectId !== projectId) {
           savePendingTaskSession({ ...currentPendingTask, projectId });
@@ -1200,6 +1351,7 @@ function App() {
     }
   }, [
     authLoading,
+    cacheProjectSnapshot,
     isLoggedIn,
     settings.generatedCodeConfig,
     setCurrentProjectId,
@@ -1219,15 +1371,62 @@ function App() {
     if (saveProjectTimeoutRef.current !== null) {
       window.clearTimeout(saveProjectTimeoutRef.current);
     }
+    if (localCacheTimeoutRef.current !== null) {
+      window.clearTimeout(localCacheTimeoutRef.current);
+    }
+
+    localCacheTimeoutRef.current = window.setTimeout(() => {
+      const pendingTaskSession = loadPendingTaskSession();
+      const effectiveProjectId =
+        currentProjectIdRef.current ?? pendingTaskSession?.projectId ?? null;
+      if (!effectiveProjectId) {
+        return;
+      }
+
+      const latestProjectState = useProjectStore.getState();
+      const latestAppState = useAppStore.getState();
+      const state: PersistedProjectState = {
+        projectStore: {
+          inputMode: latestProjectState.inputMode,
+          referenceImages: latestProjectState.referenceImages,
+          initialPrompt: latestProjectState.initialPrompt,
+          assetsById: latestProjectState.assetsById,
+          commits: latestProjectState.commits,
+          head: latestProjectState.head,
+          latestCommitHash: latestProjectState.latestCommitHash,
+          executionConsoles: latestProjectState.executionConsoles,
+        },
+        appStore: {
+          appState: latestAppState.appState,
+          updateInstruction: latestAppState.updateInstruction,
+          updateImages: latestAppState.updateImages,
+          inSelectAndEditMode: latestAppState.inSelectAndEditMode,
+        },
+        pendingTaskSession,
+        savedAt: Date.now(),
+      };
+      cacheProjectSnapshot(effectiveProjectId, state);
+    }, 600);
+
+    const remoteSaveDelay =
+      currentProjectIdRef.current || loadPendingTaskSession()?.projectId
+        ? appState === AppState.CODING
+          ? 12000
+          : 4000
+        : 2000;
 
     saveProjectTimeoutRef.current = window.setTimeout(() => {
       void persistCurrentProject();
-    }, 1200);
+    }, remoteSaveDelay);
 
     return () => {
       if (saveProjectTimeoutRef.current !== null) {
         window.clearTimeout(saveProjectTimeoutRef.current);
         saveProjectTimeoutRef.current = null;
+      }
+      if (localCacheTimeoutRef.current !== null) {
+        window.clearTimeout(localCacheTimeoutRef.current);
+        localCacheTimeoutRef.current = null;
       }
     };
   }, [
@@ -1237,6 +1436,7 @@ function App() {
     head,
     appState,
     currentProjectId,
+    cacheProjectSnapshot,
     persistCurrentProject,
   ]);
 

@@ -64,6 +64,11 @@ test("create prompts include batched background-removal guidance across all crea
         /single batched generate_images call/i,
         `expected ${inputMode} create prompt to preserve batched asset guidance`,
       );
+      assert.match(
+        text,
+        /full visible viewport|underlying screen content behind sheets, modals, overlays/i,
+        `expected ${inputMode} create prompt to require cloning the whole visible viewport`,
+      );
     }
   }
 });

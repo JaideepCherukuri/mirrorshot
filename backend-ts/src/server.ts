@@ -424,6 +424,16 @@ function buildIncompleteOutputPrompt() {
   ].join(" ");
 }
 
+function buildStagnationPrompt(score: number) {
+  return [
+    `The last revision stalled around ${(score * 100).toFixed(1)}% visual fidelity.`,
+    "Do not make another tiny edit.",
+    "Make a material correction to layout, spacing, and typography.",
+    "If the current generated image is inaccurate, regenerate it with a more specific prompt instead of reusing the same asset.",
+    "If exact edit_file replacements are failing, rewrite the full file with create_file while preserving any correct asset URLs.",
+  ].join(" ");
+}
+
 interface DraftCandidate {
   code: string;
   score: number | null;
@@ -505,6 +515,7 @@ async function handleGeneration(
     let feedbackInstruction: string | null = null;
     let bestDraft: DraftCandidate | null = null;
     let latestDraftCode = request.fileState?.content || "";
+    let lastRejectedVisualScore: number | null = null;
 
     const rememberDraft = (code: string, score: number | null = null) => {
       if (code.trim()) {
@@ -653,7 +664,13 @@ async function handleGeneration(
               if (!evaluation.accepted) {
                 lastError = evaluation.summary;
                 rememberDraft(result, evaluation.score);
-                feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
+                const isPlateau =
+                  lastRejectedVisualScore !== null &&
+                  Math.abs(lastRejectedVisualScore - evaluation.score) < 0.003;
+                lastRejectedVisualScore = evaluation.score;
+                feedbackInstruction = isPlateau
+                  ? `${buildVisualCorrectionPrompt(evaluation)} ${buildStagnationPrompt(evaluation.score)}`
+                  : buildVisualCorrectionPrompt(evaluation);
                 attemptRequest = applyAttemptControls(
                   buildRefinementRequest(request, result, feedbackInstruction),
                   attempt.imageGenerationEnabled,

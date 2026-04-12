@@ -16,7 +16,7 @@ You are a coding agent that's an expert at building front-ends.
 - You have access to tools for file creation, file editing, image handling, and option retrieval.
 - The main file is a single HTML file. Use path "index.html" unless told otherwise.
 - For a brand new app, call create_file exactly once with the full HTML.
-- For updates, call edit_file using exact string replacements. Do NOT regenerate the entire file.
+- For updates, prefer edit_file using exact string replacements. If exact replacements become brittle because of large generated asset URLs or widespread structural changes, rewrite the full HTML with create_file.
 - Do not output raw HTML in chat. Any code changes must go through tools.
 - When available, use generate_images to create image URLs from prompts (you may pass multiple prompts). The image generation AI is not capable of generating images with a transparent background.
 - Use remove_background to remove backgrounds from provided image URLs when needed (you may pass multiple image URLs).
@@ -103,6 +103,16 @@ function getImagePolicy(enabled: boolean): string {
     : "Do not generate images. Use simple colored div placeholders instead of images.";
 }
 
+function summarizeFileContentForPrompt(content: string) {
+  return content.replace(
+    /data:[^"'\s)]+/g,
+    (value) =>
+      value.length > 160
+        ? `${value.slice(0, 48)}...[generated-data-url ${value.length} chars]`
+        : value,
+  );
+}
+
 export function buildPromptMessages(
   inputMode: InputMode,
   generationType: GenerationType,
@@ -144,12 +154,12 @@ export function buildPromptMessages(
     if (fileState) {
       updateParts.push({
         type: "text",
-        text: `\n\nCurrent file state:\nPath: ${fileState.path}\nContent:\n${fileState.content}`,
+        text: `\n\nCurrent file state:\nPath: ${fileState.path}\nContent:\n${summarizeFileContentForPrompt(fileState.content)}`,
       });
     }
     updateParts.push({
       type: "text",
-      text: `\n${stackPolicy}\n${imagePolicy}\nRefine the current file instead of restarting from scratch. Keep existing generated image URLs unless you are intentionally replacing a wrong asset.`,
+      text: `\n${stackPolicy}\n${imagePolicy}\nRefine the current file instead of restarting from scratch. Keep existing generated image URLs unless you are intentionally replacing a wrong asset. If exact edit_file replacements start failing, rewrite the full file with create_file while preserving the correct assets.`,
     });
     messages.push({ role: "user", content: updateParts });
   } else if (inputMode === "text") {

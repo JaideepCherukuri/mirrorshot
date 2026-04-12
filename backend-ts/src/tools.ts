@@ -261,7 +261,7 @@ export function createTools(
   const tools: Record<string, any> = {
     create_file: tool({
       description:
-        "Create the main HTML file for the app. Use exactly once to write the full HTML. Prefer getting the full page on screen quickly over chasing perfect asset fidelity before anything is visible. Returns a success message and file metadata.",
+        "Create or fully rewrite the main HTML file for the app. Prefer getting the full page on screen quickly over chasing perfect asset fidelity before anything is visible. During refinement passes, you may use this to replace the full file when edit_file becomes too brittle. Returns a success message and file metadata.",
       inputSchema: z.object({
         path: z
           .string()

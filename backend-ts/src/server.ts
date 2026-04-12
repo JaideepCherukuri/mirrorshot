@@ -448,6 +448,27 @@ function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
   ].join(" ");
 }
 
+async function resolveOptionalInstruction(
+  instructionPromise: Promise<string | null>,
+  state: { value: string | null | undefined },
+  timeoutMs = 0,
+) {
+  if (state.value !== undefined) {
+    return state.value;
+  }
+
+  if (timeoutMs <= 0) {
+    return null;
+  }
+
+  const timeoutPromise = new Promise<null>((resolve) => {
+    setTimeout(() => resolve(null), timeoutMs);
+  });
+
+  const resolved = await Promise.race([instructionPromise, timeoutPromise]);
+  return resolved ?? null;
+}
+
 interface DraftCandidate {
   code: string;
   score: number | null;
@@ -497,17 +518,31 @@ async function handleGeneration(
   request: GenerationRequest,
   abortSignal: AbortSignal,
 ) {
-  const screenshotGroundingInstruction = await buildScreenshotGroundingInstruction(
+  const screenshotGroundingState: { value: string | null | undefined } = {
+    value: undefined,
+  };
+  const screenshotGroundingInstructionPromise = buildScreenshotGroundingInstruction(
     request,
-  ).catch((error) => {
-    console.error(
-      `[TASK] screenshot grounding failed taskId=${task.id} error=${String(error).substring(0, 300)}`,
-    );
-    return null;
-  });
-  const enrichedRequest = appendAttemptGuidance(
+  )
+    .then((instruction) => {
+      screenshotGroundingState.value = instruction;
+      return instruction;
+    })
+    .catch((error) => {
+      console.error(
+        `[TASK] screenshot grounding failed taskId=${task.id} error=${String(error).substring(0, 300)}`,
+      );
+      screenshotGroundingState.value = null;
+      return null;
+    });
+  const initialGroundingInstruction = await resolveOptionalInstruction(
+    screenshotGroundingInstructionPromise,
+    screenshotGroundingState,
+    1200,
+  );
+  let enrichedRequest = appendAttemptGuidance(
     request,
-    screenshotGroundingInstruction,
+    initialGroundingInstruction,
   );
   const strategy = deriveGenerationStrategy(request);
   const variants = strategy.variantPlans.slice(0, DEFAULT_NUM_VARIANTS);
@@ -725,6 +760,16 @@ async function handleGeneration(
                   (priorDraft.score ?? -1) > evaluation.score + 0.01
                     ? priorDraft.code
                     : result;
+                const resolvedGroundingInstruction =
+                  screenshotGroundingState.value !== undefined
+                    ? screenshotGroundingState.value
+                    : await screenshotGroundingInstructionPromise;
+                if (resolvedGroundingInstruction && !enrichedRequest.prompt.text.includes(resolvedGroundingInstruction)) {
+                  enrichedRequest = appendAttemptGuidance(
+                    request,
+                    resolvedGroundingInstruction,
+                  );
+                }
                 lastRejectedVisualScore = evaluation.score;
                 if (nearThreshold) {
                   feedbackInstruction = `${buildVisualCorrectionPrompt(evaluation)} ${buildNearThresholdPrompt(strategy.minimumVisualScore, evaluation.score)}`;

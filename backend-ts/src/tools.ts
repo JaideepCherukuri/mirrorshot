@@ -45,6 +45,7 @@ export interface CreateToolsOptions {
     source: string;
     abortSignal?: AbortSignal;
   }) => Promise<string | null>;
+  allowedToolNames?: string[];
 }
 
 function extractPartialJsonStringField(input: string, fieldName: string) {
@@ -779,5 +780,13 @@ export function createTools(
     });
   }
 
-  return tools;
+  if (!options.allowedToolNames?.length) {
+    return tools;
+  }
+
+  return Object.fromEntries(
+    Object.entries(tools).filter(([toolName]) =>
+      options.allowedToolNames!.includes(toolName),
+    ),
+  );
 }

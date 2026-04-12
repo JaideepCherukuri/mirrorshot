@@ -88,6 +88,25 @@ test("create_file streams draft previews from partial tool input", async () => {
   assert.ok(previews[previews.length - 1].includes("Streaming preview smoke test"));
 });
 
+test("allowedToolNames restricts the exposed tool set", async () => {
+  const { createTools } = await import("../dist/tools.js");
+
+  const tools = createTools(
+    { path: "index.html", content: "" },
+    true,
+    "test-api-key",
+    () => {},
+    {
+      allowedToolNames: ["create_file"],
+    },
+  );
+
+  assert.ok(tools.create_file);
+  assert.equal("edit_file" in tools, false);
+  assert.equal("generate_images" in tools, false);
+  assert.equal("remove_background" in tools, false);
+});
+
 test("remove_background uses two-pass editing and caches results", async () => {
   const { createTools } = await import("../dist/tools.js");
 

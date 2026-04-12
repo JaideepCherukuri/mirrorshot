@@ -448,6 +448,18 @@ function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
   ].join(" ");
 }
 
+function buildBootstrapDraftPrompt(targetScore: number) {
+  return [
+    `Bootstrap draft goal: deliver one complete first viewport draft that is strong enough to plausibly clear ${(targetScore * 100).toFixed(0)}% visual fidelity without any later rescue.`,
+    "This is a geometry-first pass.",
+    "Use create_file exactly once with a full page.",
+    "Do not use edit_file, generate_images, or remove_background in this bootstrap pass.",
+    "Replicate readable copy exactly when visible.",
+    "Match the dominant overlay, banner, card, sheet, and chip geometry before polishing details.",
+    "If a raster asset is not available yet, represent it with a correctly sized placeholder block instead of inventing the wrong composition.",
+  ].join(" ");
+}
+
 async function resolveOptionalInstruction(
   instructionPromise: Promise<string | null>,
   state: { value: string | null | undefined },
@@ -594,6 +606,56 @@ async function handleGeneration(
       const maxRefinementPasses = isFinalAttempt
         ? Number.POSITIVE_INFINITY
         : Math.max(1, attempt.maxRefinementPasses);
+
+      if (
+        attemptIndex === 0 &&
+        !latestDraftCode.trim() &&
+        request.generationType === "create" &&
+        request.inputMode === "image"
+      ) {
+        const bootstrapRequest = applyAttemptControls(
+          appendAttemptGuidance(
+            enrichedRequest,
+            buildBootstrapDraftPrompt(strategy.minimumVisualScore),
+          ),
+          false,
+        );
+
+        broadcastTaskMessage(task, {
+          type: "status",
+          value: `Bootstrapping first draft with ${attempt.displayName}...`,
+          variantIndex: index,
+        });
+
+        try {
+          const bootstrapResult = await runAgent(
+            bootstrapRequest,
+            attempt,
+            {
+              sendMessage: (msg) => broadcastTaskMessage(task, msg),
+              variantIndex: index,
+            },
+            {
+              taskId: task.id,
+              abortSignal,
+              maxToolTurns: 1,
+              maxStepCount: 1,
+              maxOutputTokens: attempt.maxOutputTokens,
+              allowedToolNames: ["create_file"],
+            },
+          );
+
+          if (bootstrapResult.trim()) {
+            rememberDraft(bootstrapResult, null);
+            latestDraftCode = bootstrapResult;
+          }
+        } catch (error: any) {
+          console.error(
+            `[TASK] bootstrap failure taskId=${task.id} variant=${index} model=${attempt.modelId} error=${String(error?.message || error).substring(0, 300)}`,
+          );
+        }
+      }
+
         let attemptRequest = applyAttemptControls(
           latestDraftCode.trim()
             ? buildRefinementRequest(enrichedRequest, latestDraftCode, feedbackInstruction)

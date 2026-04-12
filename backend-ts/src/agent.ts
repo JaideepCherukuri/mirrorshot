@@ -338,6 +338,7 @@ export interface RunAgentOptions {
   maxStepCount?: number;
   maxOutputTokens?: number;
   taskId?: string;
+  allowedToolNames?: string[];
 }
 
 export async function runAgent(
@@ -397,6 +398,7 @@ export async function runAgent(
         }),
       openAiApiKey,
       openAiBaseUrl,
+      allowedToolNames: options.allowedToolNames,
     },
   );
 

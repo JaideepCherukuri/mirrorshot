@@ -552,7 +552,7 @@ async function handleGeneration(
   const initialGroundingInstruction = await resolveOptionalInstruction(
     screenshotGroundingInstructionPromise,
     screenshotGroundingState,
-    1200,
+    2500,
   );
   let enrichedRequest = appendAttemptGuidance(
     request,
@@ -615,6 +615,21 @@ async function handleGeneration(
         request.generationType === "create" &&
         request.inputMode === "image"
       ) {
+        const bootstrapGroundingInstruction = await resolveOptionalInstruction(
+          screenshotGroundingInstructionPromise,
+          screenshotGroundingState,
+          3500,
+        );
+        if (
+          bootstrapGroundingInstruction &&
+          !enrichedRequest.prompt.text.includes(bootstrapGroundingInstruction)
+        ) {
+          enrichedRequest = appendAttemptGuidance(
+            request,
+            bootstrapGroundingInstruction,
+          );
+        }
+
         const bootstrapRequest = applyAttemptControls(
           appendAttemptGuidance(
             enrichedRequest,

@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import type { GenerationRequest } from "./types.js";
 import { sourceToBuffer } from "./background-removal.js";
 
-const GROUNDING_MODEL = "gemini-3.1-pro-preview";
+const GROUNDING_MODEL = "gemini-3.1-flash-lite-preview";
 const CRITIQUE_MODEL = "gemini-3.1-flash-lite-preview";
 
 interface NormalizedRegion {
@@ -24,6 +24,7 @@ interface ScreenshotGroundingResult {
   visibleTexts?: string[];
   colorPalette?: string[];
   implementationSteps?: string[];
+  criticalAssets?: string[];
 }
 
 interface VisualCritiqueResult {
@@ -173,6 +174,7 @@ export async function buildScreenshotGroundingInstruction(
       "visibleTexts: array of up to 18 exact visible labels, chip texts, headings, CTA text, and search placeholder text that should be reproduced when legible.",
       "colorPalette: array of up to 8 short bullets naming key colors or gradients and where they appear.",
       "implementationSteps: array of up to 5 imperative instructions for the coding agent, ordered by what to build first.",
+      "criticalAssets: array of up to 5 concrete image-generation prompts for only the score-critical visible raster assets that must be present in the first draft. Each prompt should describe one asset with scale, crop, viewpoint, and background-removal needs. Return an empty array if bespoke generated assets are not needed.",
       "All x, y, width, and height values must be percentages of the viewport from 0 to 100.",
       "Focus heavily on relative size and positioning of major images/illustrations/products.",
       `User intent: ${request.prompt.text || "Recreate the screenshot faithfully."}`,
@@ -206,6 +208,9 @@ export async function buildScreenshotGroundingInstruction(
       : null,
     payload.colorPalette?.length
       ? `Key colors and gradients:\n- ${payload.colorPalette.join("\n- ")}`
+      : null,
+    payload.criticalAssets?.length
+      ? `Critical first-draft assets:\n- ${payload.criticalAssets.join("\n- ")}`
       : null,
     payload.implementationSteps?.length
       ? `Implementation order:\n- ${payload.implementationSteps.join("\n- ")}`

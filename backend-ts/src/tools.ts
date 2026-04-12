@@ -2,6 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
 import type { AgentFileState } from "./types.js";
+import { GEMINI_IMAGE_MODEL } from "./image-models.js";
 import {
   BACKGROUND_REMOVAL_MODEL,
   bufferToDataUrl,
@@ -9,7 +10,7 @@ import {
   sourceToBuffer,
 } from "./background-removal.js";
 
-const IMAGE_GENERATION_MODEL = "gemini-3.1-flash-image-preview";
+const IMAGE_GENERATION_MODEL = GEMINI_IMAGE_MODEL;
 const DEFAULT_IMAGE_GENERATION_CONCURRENCY = 3;
 const sharedGeneratedImageCache = new Map<string, string>();
 const sharedRemovedBackgroundCache = new Map<string, string>();

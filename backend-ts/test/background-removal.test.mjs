@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 
+test("background removal and image generation use the same Gemini image model", async () => {
+  const { BACKGROUND_REMOVAL_MODEL } = await import(
+    "../dist/background-removal.js"
+  );
+  const { GEMINI_IMAGE_MODEL } = await import("../dist/image-models.js");
+
+  assert.equal(BACKGROUND_REMOVAL_MODEL, GEMINI_IMAGE_MODEL);
+  assert.equal(GEMINI_IMAGE_MODEL, "gemini-3.1-flash-image-preview");
+});
+
 test("recoverTransparentPngFromWhiteBlack reconstructs alpha from white/black composites", async () => {
   const { recoverTransparentPngFromWhiteBlack } = await import(
     "../dist/background-removal.js"

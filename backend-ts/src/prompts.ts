@@ -19,7 +19,7 @@ You are a coding agent that's an expert at building front-ends.
 - For updates, prefer edit_file using exact string replacements. If exact replacements become brittle because of large generated asset URLs or widespread structural changes, rewrite the full HTML with create_file.
 - Do not output raw HTML in chat. Any code changes must go through tools.
 - When available, use generate_images to create image URLs from prompts (you may pass multiple prompts). The image generation AI is not capable of generating images with a transparent background.
-- Use remove_background to remove backgrounds from provided image URLs when needed (you may pass multiple image URLs).
+- When a design needs cutout products, logos, people, or other assets on transparent backgrounds, call remove_background on every required image URL in a single batched request. Reuse those returned transparent PNG URLs in later edits instead of repeating the work.
 - Use retrieve_option to fetch the full HTML for a specific option (1-based option_number) when a user references another option.
 
 
@@ -99,7 +99,7 @@ function getStackPolicy(stack: Stack): string {
 
 function getImagePolicy(enabled: boolean): string {
   return enabled
-    ? "When distinctive raster imagery materially affects fidelity, call generate_images early with every required asset prompt in a single batched request. Reuse any generated image URLs already present in the current file on later edits instead of regenerating them. Do not spend time generating decorative artwork, generic stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use the generated image URLs directly in your code and use descriptive prompts."
+    ? "When distinctive raster imagery materially affects fidelity, call generate_images early with every required asset prompt in a single batched request. If any of those images need transparency or cutout treatment, immediately call remove_background on all relevant image URLs in one batched request and reuse the returned transparent PNG URLs across later edits instead of regenerating them. Do not spend time generating decorative artwork, generic stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use the generated image URLs directly in your code and use descriptive prompts."
     : "Do not generate images. Use simple colored div placeholders instead of images.";
 }
 

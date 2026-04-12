@@ -1,6 +1,7 @@
 import sharp from "sharp";
+import { GEMINI_IMAGE_MODEL } from "./image-models.js";
 
-export const BACKGROUND_REMOVAL_MODEL = "gemini-2.5-flash-image-preview";
+export const BACKGROUND_REMOVAL_MODEL = GEMINI_IMAGE_MODEL;
 
 const WHITE_BACKGROUND_PROMPT = [
   "Edit this image by replacing the entire background with a pure solid white #FFFFFF background.",

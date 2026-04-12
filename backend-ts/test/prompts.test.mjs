@@ -30,7 +30,7 @@ test("update prompts include current file state even without prior history", asy
     .join("\n");
 
   assert.match(text, /Current file state:/);
-  assert.match(text, /Reuse any generated image URLs already present/i);
+  assert.match(text, /reuse the returned transparent PNG URLs across later edits/i);
   assert.match(text, /Refine the current file instead of restarting from scratch/i);
 });
 

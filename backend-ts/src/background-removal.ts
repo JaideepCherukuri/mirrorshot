@@ -2,18 +2,138 @@ import sharp from "sharp";
 import { GEMINI_IMAGE_MODEL } from "./image-models.js";
 
 export const BACKGROUND_REMOVAL_MODEL = GEMINI_IMAGE_MODEL;
+const MAX_BACKGROUND_EDIT_ATTEMPTS = 3;
+const BORDER_SAMPLE_THICKNESS = 12;
+const BACKGROUND_COLOR_TOLERANCE = 18;
+const MIN_BORDER_MATCH_RATIO = 0.94;
 
 const WHITE_BACKGROUND_PROMPT = [
   "Edit this image by replacing the entire background with a pure solid white #FFFFFF background.",
+  "The background must be perfectly flat and uniform edge-to-edge with no gradient, vignette, floor, props, reflections, scenery, text, or texture.",
   "Preserve the foreground subject exactly, including composition, position, scale, silhouette, semi-transparent edges, internal holes, and soft shadows.",
   "Do not crop, zoom, rotate, restyle, redraw, or redesign the subject.",
 ].join(" ");
 
 const BLACK_BACKGROUND_PROMPT = [
   "Edit this image by changing only the white background to a pure solid black #000000 background.",
+  "The background must be perfectly flat and uniform edge-to-edge with no gradient, vignette, floor, props, reflections, scenery, text, or texture.",
   "Keep the foreground subject absolutely identical and pixel-aligned.",
   "Do not alter the subject colors, shape, composition, edges, shadows, or translucency.",
 ].join(" ");
+
+function clampByte(value: number) {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+async function ensureRgbBuffer(buffer: Buffer) {
+  return sharp(buffer)
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+}
+
+export async function measureBorderBackgroundMatch(
+  buffer: Buffer,
+  target: { r: number; g: number; b: number },
+) {
+  const { data, info } = await ensureRgbBuffer(buffer);
+  const thickness = Math.max(
+    1,
+    Math.min(BORDER_SAMPLE_THICKNESS, Math.floor(Math.min(info.width, info.height) / 4) || 1),
+  );
+  let total = 0;
+  let matching = 0;
+
+  for (let y = 0; y < info.height; y++) {
+    for (let x = 0; x < info.width; x++) {
+      const isBorder =
+        x < thickness ||
+        y < thickness ||
+        x >= info.width - thickness ||
+        y >= info.height - thickness;
+      if (!isBorder) {
+        continue;
+      }
+
+      total += 1;
+      const offset = (y * info.width + x) * 3;
+      const r = data[offset];
+      const g = data[offset + 1];
+      const b = data[offset + 2];
+      if (
+        Math.abs(r - target.r) <= BACKGROUND_COLOR_TOLERANCE &&
+        Math.abs(g - target.g) <= BACKGROUND_COLOR_TOLERANCE &&
+        Math.abs(b - target.b) <= BACKGROUND_COLOR_TOLERANCE
+      ) {
+        matching += 1;
+      }
+    }
+  }
+
+  return {
+    ratio: total > 0 ? matching / total : 0,
+    total,
+    matching,
+  };
+}
+
+async function createSolidBackgroundEdit({
+  source,
+  basePrompt,
+  targetColor,
+  editImage,
+  abortSignal,
+}: {
+  source: string;
+  basePrompt: string;
+  targetColor: { r: number; g: number; b: number };
+  editImage: (input: {
+    prompt: string;
+    source: string;
+    abortSignal?: AbortSignal;
+  }) => Promise<string | null>;
+  abortSignal?: AbortSignal;
+}) {
+  let bestSource: string | null = null;
+  let bestScore = -1;
+
+  for (let attempt = 1; attempt <= MAX_BACKGROUND_EDIT_ATTEMPTS; attempt++) {
+    const prompt =
+      attempt === 1
+        ? basePrompt
+        : [
+            basePrompt,
+            "Retry because the previous result still had a non-solid background.",
+            "The subject must stay unchanged, but the background must be perfectly uniform and featureless all the way to the image borders.",
+          ].join(" ");
+
+    const candidate = await editImage({
+      prompt,
+      source,
+      abortSignal,
+    });
+    if (!candidate) {
+      continue;
+    }
+
+    const candidateBuffer = (await sourceToBuffer(candidate)).buffer;
+    const borderMatch = await measureBorderBackgroundMatch(
+      candidateBuffer,
+      targetColor,
+    );
+
+    if (borderMatch.ratio > bestScore) {
+      bestScore = borderMatch.ratio;
+      bestSource = candidate;
+    }
+
+    if (borderMatch.ratio >= MIN_BORDER_MATCH_RATIO) {
+      return candidate;
+    }
+  }
+
+  return bestSource;
+}
 
 function parseDataUrl(source: string) {
   const match = source.match(/^data:([^;]+);base64,(.+)$/);
@@ -81,11 +201,14 @@ export async function recoverTransparentPngFromWhiteBlack(
     const blackG = black[rgbIndex + 1] / 255;
     const blackB = black[rgbIndex + 2] / 255;
 
+    const deltaR = whiteR - blackR;
+    const deltaG = whiteG - blackG;
+    const deltaB = whiteB - blackB;
     const alpha = Math.max(
       0,
       Math.min(
         1,
-        1 - Math.max(whiteR - blackR, whiteG - blackG, whiteB - blackB),
+        1 - Math.sqrt(deltaR * deltaR + deltaG * deltaG + deltaB * deltaB) / Math.sqrt(3),
       ),
     );
 
@@ -103,10 +226,10 @@ export async function recoverTransparentPngFromWhiteBlack(
       Math.max(0, Math.min(1, blackB / alpha)),
     ];
 
-    output[rgbaIndex] = Math.round(unpremultiplied[0] * 255);
-    output[rgbaIndex + 1] = Math.round(unpremultiplied[1] * 255);
-    output[rgbaIndex + 2] = Math.round(unpremultiplied[2] * 255);
-    output[rgbaIndex + 3] = Math.round(alpha * 255);
+    output[rgbaIndex] = clampByte(unpremultiplied[0] * 255);
+    output[rgbaIndex + 1] = clampByte(unpremultiplied[1] * 255);
+    output[rgbaIndex + 2] = clampByte(unpremultiplied[2] * 255);
+    output[rgbaIndex + 3] = clampByte(alpha * 255);
   }
 
   return sharp(output, {
@@ -140,19 +263,23 @@ export async function removeBackgroundWithDualBackgroundMatting({
     throw new Error("Could not determine input image dimensions.");
   }
 
-  const whiteVersion = await editImage({
-    prompt: WHITE_BACKGROUND_PROMPT,
+  const whiteVersion = await createSolidBackgroundEdit({
     source,
+    basePrompt: WHITE_BACKGROUND_PROMPT,
+    targetColor: { r: 255, g: 255, b: 255 },
     abortSignal,
+    editImage,
   });
   if (!whiteVersion) {
     throw new Error("Failed to generate white background edit.");
   }
 
-  const blackVersion = await editImage({
-    prompt: BLACK_BACKGROUND_PROMPT,
+  const blackVersion = await createSolidBackgroundEdit({
     source: whiteVersion,
+    basePrompt: BLACK_BACKGROUND_PROMPT,
+    targetColor: { r: 0, g: 0, b: 0 },
     abortSignal,
+    editImage,
   });
   if (!blackVersion) {
     throw new Error("Failed to generate black background edit.");

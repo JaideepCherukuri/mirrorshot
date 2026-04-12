@@ -605,7 +605,7 @@ export function createTools(
   if (imageGenerationEnabled && hasBackgroundRemovalProvider) {
     tools.remove_background = tool({
       description:
-        "Remove backgrounds from existing image URLs and return transparent PNG URLs. Pass multiple image URLs at once when several assets need background removal.",
+        "Remove backgrounds from existing image URLs and return transparent PNG URLs. Pass multiple image URLs at once when several assets need background removal. This works best when the source asset is already isolated on a pure solid white background; if you generated the asset yourself, make the generation prompt request a pure white background first.",
       inputSchema: z.object({
         image_urls: z
           .array(z.string().describe("Image URL or data URL to make transparent."))
@@ -773,7 +773,7 @@ export function createTools(
             cacheHits,
           },
           instruction:
-            "Use the transparent PNG URLs returned above directly in your img src attributes.",
+            "Use only the transparent PNG URLs returned above directly in your img src attributes. Do not keep using the original image_url entries once a result_url is available.",
         };
       },
     });

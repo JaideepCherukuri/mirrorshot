@@ -41,3 +41,45 @@ test("recoverTransparentPngFromWhiteBlack reconstructs alpha from white/black co
   assert.ok(data[4] <= 10 && data[5] <= 10 && data[6] >= 245);
   assert.ok(Math.abs(data[7] - 128) <= 12);
 });
+
+test("measureBorderBackgroundMatch detects solid borders", async () => {
+  const { measureBorderBackgroundMatch } = await import(
+    "../dist/background-removal.js"
+  );
+
+  const white = await sharp({
+    create: {
+      width: 32,
+      height: 32,
+      channels: 3,
+      background: { r: 255, g: 255, b: 255 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const noisy = await sharp({
+    create: {
+      width: 32,
+      height: 32,
+      channels: 3,
+      background: { r: 210, g: 210, b: 210 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const pureScore = await measureBorderBackgroundMatch(white, {
+    r: 255,
+    g: 255,
+    b: 255,
+  });
+  const noisyScore = await measureBorderBackgroundMatch(noisy, {
+    r: 255,
+    g: 255,
+    b: 255,
+  });
+
+  assert.equal(pureScore.ratio, 1);
+  assert.ok(noisyScore.ratio < 0.2);
+});

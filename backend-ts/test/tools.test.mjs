@@ -91,25 +91,35 @@ test("create_file streams draft previews from partial tool input", async () => {
 test("remove_background uses two-pass editing and caches results", async () => {
   const { createTools } = await import("../dist/tools.js");
 
-  const sourceRgba = Buffer.from([
-    255, 0, 0, 255,
-    0, 0, 255, 128,
-  ]);
-  const sourcePng = await sharp(sourceRgba, {
-    raw: { width: 2, height: 1, channels: 4 },
+  const sourceCanvas = Buffer.alloc(8 * 8 * 4, 0);
+  const paintPixel = (x, y, rgba) => {
+    const offset = (y * 8 + x) * 4;
+    sourceCanvas[offset] = rgba[0];
+    sourceCanvas[offset + 1] = rgba[1];
+    sourceCanvas[offset + 2] = rgba[2];
+    sourceCanvas[offset + 3] = rgba[3];
+  };
+  paintPixel(3, 3, [255, 0, 0, 255]);
+  paintPixel(4, 3, [255, 0, 0, 255]);
+  paintPixel(3, 4, [0, 0, 255, 128]);
+  paintPixel(4, 4, [0, 0, 255, 128]);
+  paintPixel(2, 2, [0, 255, 0, 255]);
+
+  const sourcePng = await sharp(sourceCanvas, {
+    raw: { width: 8, height: 8, channels: 4 },
   })
     .png()
     .toBuffer();
   const sourceUrl = `data:image/png;base64,${sourcePng.toString("base64")}`;
 
-  const whitePng = await sharp(sourceRgba, {
-    raw: { width: 2, height: 1, channels: 4 },
+  const whitePng = await sharp(sourceCanvas, {
+    raw: { width: 8, height: 8, channels: 4 },
   })
     .flatten({ background: "#ffffff" })
     .png()
     .toBuffer();
-  const blackPng = await sharp(sourceRgba, {
-    raw: { width: 2, height: 1, channels: 4 },
+  const blackPng = await sharp(sourceCanvas, {
+    raw: { width: 8, height: 8, channels: 4 },
   })
     .flatten({ background: "#000000" })
     .png()
@@ -158,4 +168,96 @@ test("remove_background uses two-pass editing and caches results", async () => {
   assert.equal(second.images[0].cached, true);
   assert.equal(editCalls.length, 2);
   assert.ok(progress.some((entry) => entry.status === "cache-hit"));
+});
+
+test("remove_background retries until border backgrounds are solid enough", async () => {
+  const { createTools } = await import("../dist/tools.js");
+
+  const sourceCanvas = Buffer.alloc(8 * 8 * 4, 0);
+  const paintPixel = (x, y, rgba) => {
+    const offset = (y * 8 + x) * 4;
+    sourceCanvas[offset] = rgba[0];
+    sourceCanvas[offset + 1] = rgba[1];
+    sourceCanvas[offset + 2] = rgba[2];
+    sourceCanvas[offset + 3] = rgba[3];
+  };
+  paintPixel(3, 3, [255, 0, 0, 255]);
+  paintPixel(4, 3, [255, 0, 0, 255]);
+  paintPixel(3, 4, [0, 0, 255, 128]);
+  paintPixel(4, 4, [0, 0, 255, 128]);
+
+  const sourcePng = await sharp(sourceCanvas, {
+    raw: { width: 8, height: 8, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+  const sourceUrl = `data:image/png;base64,${sourcePng.toString("base64")}`;
+
+  const weakWhite = await sharp({
+    create: {
+      width: 8,
+      height: 8,
+      channels: 3,
+      background: { r: 225, g: 225, b: 225 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const goodWhite = await sharp(sourceCanvas, {
+    raw: { width: 8, height: 8, channels: 4 },
+  })
+    .flatten({ background: "#ffffff" })
+    .png()
+    .toBuffer();
+  const weakBlack = await sharp({
+    create: {
+      width: 8,
+      height: 8,
+      channels: 3,
+      background: { r: 20, g: 20, b: 20 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const goodBlack = await sharp(sourceCanvas, {
+    raw: { width: 8, height: 8, channels: 4 },
+  })
+    .flatten({ background: "#000000" })
+    .png()
+    .toBuffer();
+
+  let whiteAttempts = 0;
+  let blackAttempts = 0;
+  const tools = createTools(
+    { path: "index.html", content: "" },
+    true,
+    "test-api-key",
+    () => {},
+    {
+      removeBackgroundEditor: async ({ prompt }) => {
+        if (prompt.includes("pure solid white")) {
+          whiteAttempts += 1;
+          const selected = whiteAttempts === 1 ? weakWhite : goodWhite;
+          return `data:image/png;base64,${selected.toString("base64")}`;
+        }
+        if (prompt.includes("pure solid black")) {
+          blackAttempts += 1;
+          const selected = blackAttempts === 1 ? weakBlack : goodBlack;
+          return `data:image/png;base64,${selected.toString("base64")}`;
+        }
+        return null;
+      },
+      normalizeImageUrl: async ({ source }) =>
+        `https://storage.googleapis.com/test-bucket/${source.length}.png`,
+    },
+  );
+
+  const result = await tools.remove_background.execute(
+    { image_urls: [sourceUrl] },
+    { toolCallId: "rb-retry", messages: [] },
+  );
+
+  assert.equal(result.images[0].status, "generated");
+  assert.equal(whiteAttempts, 2);
+  assert.equal(blackAttempts, 2);
 });

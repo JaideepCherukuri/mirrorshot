@@ -44,6 +44,11 @@ test("create prompts include batched background-removal guidance across all crea
     );
     assert.match(
       text,
+      /pure solid white #FFFFFF background/i,
+      `expected ${inputMode} create prompt to require white-background source assets for matting`,
+    );
+    assert.match(
+      text,
       /reuse the returned transparent PNG URLs across later edits/i,
       `expected ${inputMode} create prompt to preserve transparent asset reuse guidance`,
     );

@@ -10,6 +10,10 @@ import {
   deriveGenerationStrategy,
   isAcceptableGenerationResult,
 } from "./policy.js";
+import {
+  normalizeGenerationRequestAssets,
+  normalizeProjectStateAssets,
+} from "./asset-store.js";
 import type {
   ClientWsRequest,
   GenerationRequest,
@@ -564,15 +568,16 @@ async function handleGeneration(
           const result = await runAgent(
             attemptRequest,
             attempt,
-            {
-              sendMessage: (msg) => broadcastTaskMessage(task, msg),
-              variantIndex: index,
-            },
-            {
-              abortSignal,
-              maxToolTurns: attempt.maxToolTurns,
-              maxStepCount: attempt.maxStepCount,
-              maxOutputTokens: attempt.maxOutputTokens,
+          {
+            sendMessage: (msg) => broadcastTaskMessage(task, msg),
+            variantIndex: index,
+          },
+          {
+            taskId: task.id,
+            abortSignal,
+            maxToolTurns: attempt.maxToolTurns,
+            maxStepCount: attempt.maxStepCount,
+            maxOutputTokens: attempt.maxOutputTokens,
             },
           );
 
@@ -1013,12 +1018,17 @@ const server = createServer(async (req, res) => {
     }
     try {
       const body = JSON.parse(await readBody(req));
+      const normalizedState = await normalizeProjectStateAssets(
+        body.state,
+        user.id,
+        body.projectId || null,
+      );
       const projectId = await saveProject(
         user.id,
         body.projectId || null,
         body.title || "Untitled",
         body.stack || "react_tailwind",
-        body.state,
+        normalizedState,
       );
       json(res, 200, { ok: true, projectId });
     } catch (e: any) {
@@ -1114,10 +1124,15 @@ wss.on("connection", (ws, req) => {
       }
 
       const taskId = message.taskId || randomUUID();
+      const normalizedRequest = await normalizeGenerationRequestAssets(
+        message.request,
+        taskId,
+        user?.id || null,
+      );
       const existingTask = activeTasks.get(taskId);
       const task =
         existingTask ||
-        createTask(taskId, user?.id || null, message.request);
+        createTask(taskId, user?.id || null, normalizedRequest);
 
       console.log(
         `[TASK] start requested taskId=${task.id} existing=${Boolean(existingTask)} userId=${user?.id || "anonymous"}`,

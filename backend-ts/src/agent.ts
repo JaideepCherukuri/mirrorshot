@@ -2,6 +2,7 @@ import { streamText, stepCountIs, type ModelMessage, type LanguageModel } from "
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createTools } from "./tools.js";
 import { buildPromptMessages, SYSTEM_PROMPT } from "./prompts.js";
+import { storeAssetFromSource } from "./asset-store.js";
 import type {
   AgentFileState,
   GenerationRequest,
@@ -304,6 +305,7 @@ export interface RunAgentOptions {
   maxToolTurns?: number;
   maxStepCount?: number;
   maxOutputTokens?: number;
+  taskId?: string;
 }
 
 export async function runAgent(
@@ -356,6 +358,11 @@ export async function runAgent(
           variantIndex: callbacks.variantIndex,
         });
       },
+      normalizeImageUrl: async ({ prompt, source }) =>
+        storeAssetFromSource(source, {
+          prefix: `generated/${options.taskId || "adhoc"}/variant-${callbacks.variantIndex + 1}`,
+          nameHint: prompt.slice(0, 40),
+        }),
       openAiApiKey,
       openAiBaseUrl,
     },

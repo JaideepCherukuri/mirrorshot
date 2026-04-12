@@ -19,6 +19,10 @@ test("generate_images runs unique prompts once, preserves duplicates, and reuses
         seenPrompts.push(prompt);
         return `data:image/png;base64,${Buffer.from(prompt).toString("base64")}`;
       },
+      normalizeImageUrl: async ({ prompt, source }) =>
+        `https://storage.googleapis.com/test-bucket/${Buffer.from(
+          `${prompt}:${source.length}`,
+        ).toString("hex")}.png`,
     },
   );
 
@@ -32,6 +36,7 @@ test("generate_images runs unique prompts once, preserves duplicates, and reuses
   assert.equal(first.stats.generated, 3);
   assert.equal(first.stats.cacheHits, 0);
   assert.equal(imageCache.size, 2);
+  assert.match(first.images[0].url, /^https:\/\/storage\.googleapis\.com\//);
 
   const second = await tools.generate_images.execute(
     { prompts: ["feature shot"] },

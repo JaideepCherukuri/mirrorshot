@@ -24,6 +24,11 @@ export interface CreateToolsOptions {
     prompt: string;
     abortSignal?: AbortSignal;
   }) => Promise<string | null>;
+  normalizeImageUrl?: (input: {
+    prompt: string;
+    source: string;
+    abortSignal?: AbortSignal;
+  }) => Promise<string | null>;
   imageCache?: Map<string, string>;
   openAiApiKey?: string;
   openAiBaseUrl?: string | null;
@@ -446,10 +451,18 @@ export function createTools(
             });
 
             try {
-              const url = await imageGenerator({
+              const rawSource = await imageGenerator({
                 prompt,
                 abortSignal: execOptions.abortSignal,
               });
+              const url =
+                rawSource && options.normalizeImageUrl
+                  ? await options.normalizeImageUrl({
+                      prompt,
+                      source: rawSource,
+                      abortSignal: execOptions.abortSignal,
+                    })
+                  : rawSource;
 
               completed += 1;
 

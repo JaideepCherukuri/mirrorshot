@@ -519,6 +519,17 @@ async function handleGeneration(
   const strategy = deriveGenerationStrategy(request);
   const variants = strategy.variantPlans.slice(0, DEFAULT_NUM_VARIANTS);
 
+  const initialGroundingInstruction =
+    screenshotGroundingState.value !== undefined
+      ? screenshotGroundingState.value
+      : await screenshotGroundingInstructionPromise;
+  if (
+    initialGroundingInstruction &&
+    !enrichedRequest.prompt.text.includes(initialGroundingInstruction)
+  ) {
+    enrichedRequest = appendAttemptGuidance(request, initialGroundingInstruction);
+  }
+
   console.log(
     `[TASK] strategy taskId=${task.id} kind=${strategy.kind} variants=${variants.length}`,
   );

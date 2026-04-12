@@ -1,118 +1,61 @@
-import { renderHistory, RenderedHistoryItem } from "./utils";
-import { useProjectStore } from "../../store/project-store";
-import { BsChevronDown, BsChevronRight } from "react-icons/bs";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   fetchProjects,
   useAuthStore,
   type ProjectInfo,
 } from "../../lib/auth";
+import {
+  LuFilm,
+  LuImage,
+  LuRefreshCw,
+  LuTextCursor,
+  LuTrash2,
+} from "react-icons/lu";
 
 interface HistoryDisplayProps {
   currentProjectId: string | null;
   onOpenSavedProject: (projectId: string) => Promise<boolean> | boolean;
+  onDeleteSavedProject: (projectId: string) => Promise<boolean> | boolean;
 }
 
-function MediaThumbnail({
-  item,
-  onPlayClick,
-}: {
-  item: RenderedHistoryItem;
-  onPlayClick?: () => void;
-}) {
-  const firstImage = item.images[0];
-  const firstVideo = item.videos[0];
-
-  if (!firstImage && !firstVideo) return null;
-
-  return (
-    <div className="shrink-0 w-12 h-12 rounded-md overflow-hidden border border-gray-200 dark:border-zinc-700 bg-gray-100 dark:bg-zinc-800">
-      {firstImage ? (
-        <img
-          src={firstImage}
-          alt="Input screenshot"
-          className="w-full h-full object-cover"
-          draggable={false}
-        />
-      ) : firstVideo ? (
-        <button
-          type="button"
-          className="relative w-full h-full"
-          onClick={(e) => {
-            e.stopPropagation();
-            onPlayClick?.();
-          }}
-        >
-          <video
-            src={firstVideo}
-            className="w-full h-full object-cover"
-            muted
-            playsInline
-          />
-          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-            <svg
-              className="w-4 h-4 text-white"
-              fill="currentColor"
-              viewBox="0 0 20 20"
-            >
-              <path d="M6.3 2.841A1.5 1.5 0 004 4.11v11.78a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />
-            </svg>
-          </div>
-        </button>
-      ) : null}
-    </div>
-  );
+function formatTaskLabel(status: ProjectInfo["taskStatus"]) {
+  if (status === "running" || status === "pending") {
+    return "Running";
+  }
+  if (status === "error") {
+    return "Failed";
+  }
+  if (status === "cancelled") {
+    return "Stopped";
+  }
+  return "Saved";
 }
 
-function ExpandedMedia({
-  item,
-  autoPlayVideo,
-}: {
-  item: RenderedHistoryItem;
-  autoPlayVideo?: boolean;
-}) {
-  const hasImages = item.images.length > 0;
-  const hasVideos = item.videos.length > 0;
-  const videoRef = useRef<HTMLVideoElement>(null);
+function InputModeIcon({ mode }: { mode?: ProjectInfo["inputMode"] }) {
+  if (mode === "video") {
+    return <LuFilm className="h-4 w-4" />;
+  }
+  if (mode === "text") {
+    return <LuTextCursor className="h-4 w-4" />;
+  }
+  return <LuImage className="h-4 w-4" />;
+}
 
-  useEffect(() => {
-    if (autoPlayVideo && videoRef.current) {
-      videoRef.current.play().catch(() => {});
-    }
-  }, [autoPlayVideo]);
-
-  if (!hasImages && !hasVideos) return null;
+function SessionPreview({ project }: { project: ProjectInfo }) {
+  if (project.previewImage) {
+    return (
+      <img
+        src={project.previewImage}
+        alt={project.title}
+        className="h-14 w-14 rounded-xl object-cover"
+        draggable={false}
+      />
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-2 mt-2">
-      {item.images.map((img, i) => (
-        <div
-          key={`img-${i}`}
-          className="rounded-md overflow-hidden border border-gray-200 dark:border-zinc-700"
-        >
-          <img
-            src={img}
-            alt={`Input ${i + 1}`}
-            className="w-full h-auto object-contain max-h-48"
-            draggable={false}
-          />
-        </div>
-      ))}
-      {item.videos.map((vid, i) => (
-        <div
-          key={`vid-${i}`}
-          className="rounded-md overflow-hidden border border-gray-200 dark:border-zinc-700"
-        >
-          <video
-            ref={i === 0 ? videoRef : undefined}
-            src={vid}
-            className="w-full h-auto max-h-48"
-            controls
-            muted
-            playsInline
-          />
-        </div>
-      ))}
+    <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-black/5 text-gray-500 dark:bg-white/5 dark:text-gray-400">
+      <InputModeIcon mode={project.inputMode} />
     </div>
   );
 }
@@ -120,251 +63,214 @@ function ExpandedMedia({
 export default function HistoryDisplay({
   currentProjectId,
   onOpenSavedProject,
+  onDeleteSavedProject,
 }: HistoryDisplayProps) {
-  const { commits, head, setHead } = useProjectStore();
   const isLoggedIn = useAuthStore((state) => state.isLoggedIn);
-  const [expandedHash, setExpandedHash] = useState<string | null>(null);
-  const [autoPlayHash, setAutoPlayHash] = useState<string | null>(null);
   const [savedProjects, setSavedProjects] = useState<ProjectInfo[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
 
-  // Clear auto-play flag when the expanded item changes
-  useEffect(() => {
-    if (expandedHash !== autoPlayHash) {
-      setAutoPlayHash(null);
-    }
-  }, [expandedHash, autoPlayHash]);
-
-  const handleVideoPlayClick = useCallback((hash: string) => {
-    setExpandedHash(hash);
-    setAutoPlayHash(hash);
-  }, []);
-
-  // Put all commits into an array and sort by created date (oldest first)
-  const flatHistory = Object.values(commits).sort(
-    (a, b) =>
-      new Date(a.dateCreated).getTime() - new Date(b.dateCreated).getTime()
-  );
-
-  // Annotate history items with a summary, parent version, etc.
-  const renderedHistory = renderHistory(flatHistory);
-
-  useEffect(() => {
+  const refreshProjects = useCallback(async () => {
     if (!isLoggedIn) {
       setSavedProjects([]);
       return;
     }
 
-    let cancelled = false;
     setLoadingProjects(true);
+    try {
+      const projects = await fetchProjects();
+      setSavedProjects(projects);
+    } finally {
+      setLoadingProjects(false);
+    }
+  }, [isLoggedIn]);
 
-    void fetchProjects()
-      .then((projects) => {
-        if (!cancelled) {
-          setSavedProjects(projects);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingProjects(false);
-        }
-      });
+  useEffect(() => {
+    void refreshProjects();
+  }, [refreshProjects]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [isLoggedIn, Object.keys(commits).length]);
+  useEffect(() => {
+    if (!isLoggedIn) {
+      return;
+    }
 
-  const handleLoadSavedProject = useCallback(
+    const interval = window.setInterval(() => {
+      void refreshProjects();
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [isLoggedIn, refreshProjects]);
+
+  const runningCount = useMemo(
+    () =>
+      savedProjects.filter(
+        (project) =>
+          project.taskStatus === "running" || project.taskStatus === "pending"
+      ).length,
+    [savedProjects]
+  );
+
+  const handleOpenProject = useCallback(
     async (projectId: string) => {
       setOpeningProjectId(projectId);
       try {
         await onOpenSavedProject(projectId);
+        await refreshProjects();
       } finally {
         setOpeningProjectId(null);
       }
     },
-    [onOpenSavedProject],
+    [onOpenSavedProject, refreshProjects]
   );
 
-  const savedSessionsSection = isLoggedIn ? (
-    <div className="mb-3 rounded-xl border border-gray-200 bg-white/70 p-2 dark:border-zinc-800 dark:bg-zinc-900/40">
-      <div className="px-2 pb-2 text-[10px] font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
-        Saved Sessions
-      </div>
-      {loadingProjects ? (
-        <div className="px-2 py-3 text-sm text-gray-500 dark:text-gray-400">
-          Loading sessions...
-        </div>
-      ) : savedProjects.length === 0 ? (
-        <div className="px-2 py-3 text-sm text-gray-500 dark:text-gray-400">
-          No saved sessions yet.
-        </div>
-      ) : (
-        <div className="space-y-1">
-          {savedProjects.map((project) => (
-            <button
-              key={project.id}
-              onClick={() => handleLoadSavedProject(project.id)}
-              disabled={openingProjectId !== null}
-              className={`flex w-full items-center justify-between rounded-lg px-2 py-2 text-left transition-colors ${
-                project.id === currentProjectId
-                  ? "bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-100"
-                  : "hover:bg-gray-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium text-gray-900 dark:text-white">
-                  {project.title}
-                </div>
-                <div className="text-xs text-gray-500 dark:text-gray-400">
-                  {new Date(project.updatedAt).toLocaleString()}
-                </div>
-              </div>
-              <span className="ml-3 shrink-0 text-[10px] uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                {openingProjectId === project.id
-                  ? "Opening"
-                  : project.id === currentProjectId
-                    ? "Current"
-                    : "Open"}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  ) : null;
+  const handleDeleteProject = useCallback(
+    async (projectId: string) => {
+      const confirmed = window.confirm(
+        "Delete this session permanently?"
+      );
+      if (!confirmed) {
+        return;
+      }
 
-  if (renderedHistory.length === 0) {
-    return (
-      <div>
-        {savedSessionsSection}
-        <div className="rounded-xl border border-dashed border-gray-200 bg-white/70 px-4 py-6 text-center text-sm text-gray-500 dark:border-zinc-800 dark:bg-zinc-900/40 dark:text-gray-400">
-          No versions in the current session yet.
-        </div>
-      </div>
-    );
+      setDeletingProjectId(projectId);
+      try {
+        const deleted = await onDeleteSavedProject(projectId);
+        if (deleted) {
+          setSavedProjects((projects) =>
+            projects.filter((project) => project.id !== projectId)
+          );
+        }
+      } finally {
+        setDeletingProjectId(null);
+      }
+    },
+    [onDeleteSavedProject]
+  );
+
+  if (!isLoggedIn) {
+    return null;
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      {savedSessionsSection}
-      {[...renderedHistory].reverse().map((item, _reverseIndex) => {
-        const versionNumber = renderedHistory.length - _reverseIndex;
-        const isActive = item.hash === head;
-        const isExpanded = expandedHash === item.hash;
-        const hasMedia = item.images.length > 0 || item.videos.length > 0;
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="rounded-2xl border border-gray-200 bg-white/70 p-3 dark:border-zinc-800 dark:bg-zinc-900/40">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-sm font-semibold text-gray-900 dark:text-white">
+              Sessions
+            </div>
+            <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {runningCount > 0
+                ? `${runningCount} session${runningCount === 1 ? "" : "s"} currently running`
+                : "Open, resume, or delete saved sessions"}
+            </div>
+          </div>
+          {loadingProjects && (
+            <LuRefreshCw className="mt-0.5 h-4 w-4 animate-spin text-gray-400 dark:text-gray-500" />
+          )}
+        </div>
+      </div>
 
-        return (
-          <div
-            key={item.hash}
-            className={`rounded-xl border transition-all ${
-              isActive
-                ? "bg-white dark:bg-zinc-800 border-blue-200 dark:border-blue-800 shadow-sm"
-                : "bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800 hover:border-gray-200 dark:hover:border-zinc-700"
-            }`}
-          >
-            <div
-              className="flex items-center gap-3 px-3 py-2.5 cursor-pointer"
-              onClick={() => setHead(item.hash)}
-            >
-              {/* Version number badge */}
-              <span
-                className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-semibold ${
-                  isActive
-                    ? "bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300"
-                    : "bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-gray-500"
+      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2">
+        {loadingProjects && savedProjects.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-gray-200 bg-white/60 px-4 py-8 text-center text-sm text-gray-500 dark:border-zinc-800 dark:bg-zinc-900/30 dark:text-gray-400">
+            Loading sessions...
+          </div>
+        ) : savedProjects.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-gray-200 bg-white/60 px-4 py-8 text-center text-sm text-gray-500 dark:border-zinc-800 dark:bg-zinc-900/30 dark:text-gray-400">
+            No saved sessions yet.
+          </div>
+        ) : (
+          savedProjects.map((project) => {
+            const isCurrent = project.id === currentProjectId;
+            const isRunning =
+              project.taskStatus === "running" || project.taskStatus === "pending";
+            const isBusy =
+              openingProjectId !== null || deletingProjectId !== null;
+
+            return (
+              <div
+                key={project.id}
+                className={`rounded-2xl border p-3 transition-colors ${
+                  isCurrent
+                    ? "border-blue-200 bg-blue-50/70 dark:border-blue-900/60 dark:bg-blue-950/20"
+                    : "border-gray-200 bg-white/70 dark:border-zinc-800 dark:bg-zinc-900/40"
                 }`}
               >
-                {versionNumber}
-              </span>
+                <div className="flex items-start gap-3">
+                  <SessionPreview project={project} />
 
-              {/* Thumbnail */}
-              <MediaThumbnail
-                item={item}
-                onPlayClick={() => handleVideoPlayClick(item.hash)}
-              />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                        {project.title}
+                      </div>
+                      {isCurrent && (
+                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                          Current
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                          isRunning
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+                            : project.taskStatus === "error"
+                              ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+                              : "bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300"
+                        }`}
+                      >
+                        {isRunning && (
+                          <LuRefreshCw className="h-3 w-3 animate-spin" />
+                        )}
+                        {formatTaskLabel(project.taskStatus)}
+                      </span>
+                    </div>
 
-              {/* Summary */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`text-[10px] uppercase tracking-wider font-medium px-1.5 py-0.5 rounded ${
-                      item.type === "Create"
-                        ? "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400"
-                        : item.type === "Edit"
-                          ? "bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
-                          : "bg-gray-50 dark:bg-gray-800 text-gray-500 dark:text-gray-400"
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+                      <span>{new Date(project.updatedAt).toLocaleString()}</span>
+                      <span className="uppercase tracking-wide">
+                        {(project.inputMode || "image").replace("_", " ")}
+                      </span>
+                      <span className="uppercase tracking-wide">
+                        {project.stack.replace("_", " ")}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteProject(project.id)}
+                    disabled={isBusy}
+                    className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-medium text-gray-500 transition-colors hover:bg-black/5 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-red-300"
+                  >
+                    <LuTrash2 className="h-3.5 w-3.5" />
+                    {deletingProjectId === project.id ? "Deleting" : "Delete"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenProject(project.id)}
+                    disabled={isBusy}
+                    className={`rounded-xl px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      isCurrent
+                        ? "bg-black/5 text-gray-700 hover:bg-black/10 dark:bg-white/5 dark:text-gray-200 dark:hover:bg-white/10"
+                        : "bg-[#155dfc] text-white hover:bg-[#155dfc]/90"
                     }`}
                   >
-                    {item.type}
-                  </span>
-                  {item.parentVersion !== null && (
-                    <span className="text-[10px] text-gray-400 dark:text-gray-500">
-                      from v{item.parentVersion}
-                    </span>
-                  )}
+                    {openingProjectId === project.id
+                      ? "Opening"
+                      : isCurrent
+                        ? "Open current"
+                        : "Open session"}
+                  </button>
                 </div>
-                <p
-                  className={`text-sm mt-0.5 line-clamp-2 ${
-                    isActive
-                      ? "font-medium text-gray-900 dark:text-white"
-                      : "text-gray-600 dark:text-gray-400"
-                  }`}
-                >
-                  {item.summary}
-                  {item.selectedElementTag && (
-                    <>
-                      {" "}
-                      <span className="text-gray-300 dark:text-gray-600">&middot;</span>
-                      {" "}
-                      <code className="text-xs font-mono text-violet-600 dark:text-violet-400">&lt;{item.selectedElementTag}&gt;</code>
-                    </>
-                  )}
-                </p>
               </div>
-
-              {/* Expand button */}
-              {(hasMedia || item.summary.length > 30) && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedHash(isExpanded ? null : item.hash);
-                  }}
-                  className="shrink-0 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 p-1 rounded-md hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors"
-                >
-                  {isExpanded ? (
-                    <BsChevronDown className="w-3 h-3" />
-                  ) : (
-                    <BsChevronRight className="w-3 h-3" />
-                  )}
-                </button>
-              )}
-            </div>
-
-            {/* Expanded details */}
-            {isExpanded && (
-              <div className="px-3 pb-3 pl-12">
-                {item.summary.length > 30 && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400 break-words">
-                    {item.summary}
-                  </p>
-                )}
-                {item.selectedElementTag && (
-                  <p className="text-xs text-violet-500 dark:text-violet-400 mt-1">
-                    Target: <code className="font-mono text-[10px] bg-violet-100 dark:bg-violet-900/30 px-1 py-0.5 rounded">&lt;{item.selectedElementTag}&gt;</code>
-                  </p>
-                )}
-                <ExpandedMedia
-                  item={item}
-                  autoPlayVideo={autoPlayHash === item.hash}
-                />
-              </div>
-            )}
-          </div>
-        );
-      })}
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

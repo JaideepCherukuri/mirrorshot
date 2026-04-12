@@ -117,6 +117,10 @@ export interface ProjectInfo {
   stack: string;
   createdAt: string;
   updatedAt: string;
+  inputMode?: "image" | "video" | "text" | null;
+  previewImage?: string | null;
+  taskStatus?: PersistedTaskSnapshot["status"] | null;
+  pendingTaskId?: string | null;
 }
 
 export interface PersistedTaskSnapshot {
@@ -130,6 +134,71 @@ export interface PersistedTaskSnapshot {
   closeCode: number;
   closeReason: string;
   expiresAt: string;
+}
+
+async function getProjectSnapshotDoc(projectId: string) {
+  const canonicalSnapshot = await snapshotsCollection.doc(projectId).get();
+  if (canonicalSnapshot.exists) {
+    return canonicalSnapshot;
+  }
+
+  const legacySnapshots = await snapshotsCollection
+    .where("projectId", "==", projectId)
+    .get();
+
+  if (legacySnapshots.empty) {
+    return null;
+  }
+
+  return legacySnapshots.docs.sort((left, right) => {
+    const leftUpdatedAt = left.data().updatedAt || left.data().createdAt || "";
+    const rightUpdatedAt = right.data().updatedAt || right.data().createdAt || "";
+    return (
+      new Date(rightUpdatedAt).getTime() - new Date(leftUpdatedAt).getTime()
+    );
+  })[0];
+}
+
+async function buildProjectInfo(doc: { id: string; data: () => Record<string, any> }) {
+  const data = doc.data();
+  const snapshotDoc = await getProjectSnapshotDoc(doc.id);
+  const state = (snapshotDoc?.data()?.state || {}) as Record<string, any>;
+  const projectStore = (state.projectStore || {}) as Record<string, any>;
+  const pendingTaskSession = (state.pendingTaskSession || null) as
+    | { taskId?: string | null }
+    | null;
+  const pendingTaskId = pendingTaskSession?.taskId || null;
+
+  let taskStatus: PersistedTaskSnapshot["status"] | null = null;
+  if (pendingTaskId) {
+    const taskDoc = await tasksCollection.doc(pendingTaskId).get();
+    if (taskDoc.exists) {
+      taskStatus =
+        ((taskDoc.data()?.status as PersistedTaskSnapshot["status"] | undefined) ||
+          null);
+    }
+  }
+
+  return {
+    id: doc.id,
+    title: data.title || "Untitled",
+    stack: data.stack || "react_tailwind",
+    createdAt: data.createdAt,
+    updatedAt: data.updatedAt,
+    inputMode:
+      projectStore.inputMode === "image" ||
+      projectStore.inputMode === "video" ||
+      projectStore.inputMode === "text"
+        ? projectStore.inputMode
+        : null,
+    previewImage:
+      Array.isArray(projectStore.referenceImages) &&
+      typeof projectStore.referenceImages[0] === "string"
+        ? projectStore.referenceImages[0]
+        : null,
+    taskStatus,
+    pendingTaskId,
+  } satisfies ProjectInfo;
 }
 
 export async function saveProject(
@@ -190,14 +259,8 @@ export async function listProjects(userId: string): Promise<ProjectInfo[]> {
     .limit(20)
     .get();
 
-  return snapshot.docs
-    .map((doc) => ({
-      id: doc.id,
-      title: doc.data().title || "Untitled",
-      stack: doc.data().stack || "react_tailwind",
-      createdAt: doc.data().createdAt,
-      updatedAt: doc.data().updatedAt,
-    }))
+  const projects = await Promise.all(snapshot.docs.map(buildProjectInfo));
+  return projects
     .sort(
       (left, right) =>
         new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime(),
@@ -237,14 +300,12 @@ export async function loadProject(
   if (state === null) return null;
 
   const data = projectDoc.data()!;
+  const info = await buildProjectInfo({
+    id: projectDoc.id,
+    data: () => data as Record<string, any>,
+  });
   return {
-    project: {
-      id: projectDoc.id,
-      title: data.title || "Untitled",
-      stack: data.stack || "react_tailwind",
-      createdAt: data.createdAt,
-      updatedAt: data.updatedAt,
-    },
+    project: info,
     state,
   };
 }

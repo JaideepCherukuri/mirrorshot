@@ -74,11 +74,11 @@ function IconStrip({
 
         <button
           onClick={onNewProject}
-          className="flex items-center justify-center rounded-lg p-2 transition-colors bg-[#155dfc]/10 text-[#155dfc] hover:bg-[#155dfc]/20 lg:flex-col lg:gap-1 lg:px-2 lg:py-1.5 dark:bg-[#155dfc]/20 dark:text-blue-300 dark:hover:bg-[#155dfc]/30"
-          title="Start a new project"
+          className="flex items-center justify-center rounded-lg p-2 transition-colors text-gray-500 dark:text-gray-400 hover:text-gray-700 hover:bg-black/5 dark:hover:text-[#e8ecff] dark:hover:bg-white/5 lg:flex-col lg:gap-1 lg:px-2 lg:py-1.5"
+          title="Start a new session"
         >
           <LuPlus className="w-[18px] h-[18px]" />
-          <span className="hidden text-[10px] leading-none lg:block font-medium">New</span>
+          <span className="hidden text-[10px] leading-none lg:block">New</span>
         </button>
       </div>
 

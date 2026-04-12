@@ -8,6 +8,7 @@ import {
   useAuthStore,
   initAuth,
   fetchProjects,
+  deleteProjectApi,
   loadProjectState,
   saveProjectState,
 } from "./lib/auth";
@@ -41,6 +42,7 @@ import { removeHighlight } from "./components/select-and-edit/utils";
 import Sidebar from "./components/sidebar/Sidebar";
 import IconStrip from "./components/sidebar/IconStrip";
 import HistoryDisplay from "./components/history/HistoryDisplay";
+import VersionHistory from "./components/history/VersionHistory";
 import PreviewPane from "./components/preview/PreviewPane";
 import StartPane from "./components/start-pane/StartPane";
 import SettingsTab from "./components/settings/SettingsTab";
@@ -199,6 +201,7 @@ function App() {
   const lastToolEventIdRef = useRef<Record<number, string>>({});
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<"preview" | "chat">("chat");
   const showSelectAndEditFeature =
@@ -934,6 +937,7 @@ function App() {
 
     hasHydratedRemoteProjectRef.current = true;
     setIsHistoryOpen(false);
+    setIsVersionHistoryOpen(false);
     setIsSettingsOpen(false);
     setMobilePane("preview");
 
@@ -948,6 +952,33 @@ function App() {
     toast.success("Opened saved session");
     return true;
   }, [applyPersistedProjectState]);
+
+  const deleteSavedProject = useCallback(async (projectId: string) => {
+    const deleted = await deleteProjectApi(projectId);
+    if (!deleted) {
+      toast.error("Could not delete that session.");
+      return false;
+    }
+
+    if (currentProjectId === projectId) {
+      if (
+        wsRef.current &&
+        wsRef.current.readyState !== WebSocket.CLOSED
+      ) {
+        try {
+          wsRef.current.close(USER_CLOSE_WEB_SOCKET_CODE);
+        } catch {}
+      }
+      reset();
+      setIsHistoryOpen(true);
+      setIsVersionHistoryOpen(false);
+      setIsSettingsOpen(false);
+      setMobilePane("chat");
+    }
+
+    toast.success("Deleted session");
+    return true;
+  }, [currentProjectId]);
 
   function doGenerateCode(params: GenerationRequest) {
     resetExecutionConsoles();
@@ -1331,7 +1362,8 @@ function App() {
   const showContentPanel =
     appState === AppState.CODING ||
     appState === AppState.CODE_READY ||
-    isHistoryOpen;
+    isHistoryOpen ||
+    isVersionHistoryOpen;
   const isCodingOrReady =
     appState === AppState.CODING || appState === AppState.CODE_READY;
   const showMobileChatPane = showContentPanel && mobilePane === "chat";
@@ -1353,39 +1385,44 @@ function App() {
       <div className="z-50 shrink-0 lg:flex lg:h-full lg:w-16 lg:flex-col">
         <IconStrip
           isHistoryOpen={isHistoryOpen}
-          isEditorOpen={!isHistoryOpen && !isSettingsOpen}
+          isEditorOpen={!isHistoryOpen && !isVersionHistoryOpen && !isSettingsOpen}
           isSettingsOpen={isSettingsOpen}
           showHistory={isLoggedIn}
           showEditor={isCodingOrReady}
           onToggleHistory={() => {
             setIsHistoryOpen((prev) => !prev);
+            setIsVersionHistoryOpen(false);
             setIsSettingsOpen(false);
             setMobilePane("chat");
           }}
           onToggleEditor={() => {
             setIsHistoryOpen(false);
+            setIsVersionHistoryOpen(false);
             setIsSettingsOpen(false);
             setMobilePane("preview");
           }}
           onLogoClick={() => {
             setIsHistoryOpen(false);
+            setIsVersionHistoryOpen(false);
             setIsSettingsOpen(false);
             setMobilePane("preview");
           }}
           onNewProject={() => {
             reset();
             setIsHistoryOpen(false);
+            setIsVersionHistoryOpen(false);
             setIsSettingsOpen(false);
             setMobilePane("preview");
           }}
           onOpenSettings={() => {
             setIsSettingsOpen(true);
             setIsHistoryOpen(false);
+            setIsVersionHistoryOpen(false);
           }}
         />
       </div>
 
-      {isCodingOrReady && !isSettingsOpen && (
+      {isCodingOrReady && !isSettingsOpen && !isHistoryOpen && !isVersionHistoryOpen && (
         <div className="border-b border-white/10 dark:border-white/5 bg-white/60 dark:bg-[#131b2b]/80 backdrop-blur-lg px-4 py-2 lg:hidden">
           <div className="grid grid-cols-2 rounded-xl bg-gray-100/80 p-1 dark:bg-[#1b2435]/80">
             <button
@@ -1443,7 +1480,26 @@ function App() {
                   <HistoryDisplay
                     currentProjectId={currentProjectId}
                     onOpenSavedProject={openSavedProject}
+                    onDeleteSavedProject={deleteSavedProject}
                   />
+                </div>
+              </div>
+            ) : isVersionHistoryOpen ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 dark:border-white/5">
+                  <h2 className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                    Versions
+                  </h2>
+                  <button
+                    onClick={() => setIsVersionHistoryOpen(false)}
+                    className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-[#e8ecff]"
+                  >
+                    <LuChevronLeft className="h-3.5 w-3.5" />
+                    Back to editor
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 eigent-scrollbar">
+                  <VersionHistory />
                 </div>
               </div>
             ) : (
@@ -1463,7 +1519,8 @@ function App() {
                     cancelCodeGeneration={cancelCodeGeneration}
                     stopRemainingGenerations={stopRemainingGenerations}
                     onOpenVersions={() => {
-                      setIsHistoryOpen(true);
+                      setIsVersionHistoryOpen(true);
+                      setIsHistoryOpen(false);
                       setMobilePane("chat");
                     }}
                   />
@@ -1503,7 +1560,8 @@ function App() {
                 <PreviewPane
                   settings={settings}
                   onOpenVersions={() => {
-                    setIsHistoryOpen(true);
+                    setIsVersionHistoryOpen(true);
+                    setIsHistoryOpen(false);
                     setMobilePane("chat");
                   }}
                 />

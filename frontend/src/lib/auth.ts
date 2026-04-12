@@ -110,6 +110,10 @@ export interface ProjectInfo {
   stack: string;
   createdAt: string;
   updatedAt: string;
+  inputMode?: "image" | "video" | "text" | null;
+  previewImage?: string | null;
+  taskStatus?: TaskInfo["status"] | null;
+  pendingTaskId?: string | null;
 }
 
 export interface TaskInfo {

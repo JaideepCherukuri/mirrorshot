@@ -404,6 +404,16 @@ function buildStagnationPrompt(score: number) {
   ].join(" ");
 }
 
+function buildNearThresholdPrompt(targetScore: number, currentScore: number) {
+  return [
+    `The current draft is already close at ${(currentScore * 100).toFixed(1)}% visual fidelity.`,
+    `Preserve the working structure and cross the ${(targetScore * 100).toFixed(0)}% threshold with targeted corrections.`,
+    "Do not rewrite stable sections.",
+    "Tighten only the specific spacing, typography, sizing, and image placement mismatches that are still visible.",
+    "Reuse any correct generated image URLs exactly as-is unless the image itself is the mismatch.",
+  ].join(" ");
+}
+
 interface DraftCandidate {
   code: string;
   score: number | null;
@@ -640,12 +650,28 @@ async function handleGeneration(
                 const isPlateau =
                   lastRejectedVisualScore !== null &&
                   Math.abs(lastRejectedVisualScore - evaluation.score) < 0.003;
+                const nearThreshold =
+                  evaluation.score >= strategy.minimumVisualScore - 0.015;
+                const priorDraft = bestDraft as DraftCandidate | null;
+                const strongerPriorDraft =
+                  priorDraft &&
+                  (priorDraft.score ?? -1) > evaluation.score + 0.01
+                    ? priorDraft.code
+                    : result;
                 lastRejectedVisualScore = evaluation.score;
-                feedbackInstruction = isPlateau
-                  ? `${buildVisualCorrectionPrompt(evaluation)} ${buildStagnationPrompt(evaluation.score)}`
-                  : buildVisualCorrectionPrompt(evaluation);
+                if (nearThreshold) {
+                  feedbackInstruction = `${buildVisualCorrectionPrompt(evaluation)} ${buildNearThresholdPrompt(strategy.minimumVisualScore, evaluation.score)}`;
+                } else if (isPlateau) {
+                  feedbackInstruction = `${buildVisualCorrectionPrompt(evaluation)} ${buildStagnationPrompt(evaluation.score)}`;
+                } else {
+                  feedbackInstruction = buildVisualCorrectionPrompt(evaluation);
+                }
                 attemptRequest = applyAttemptControls(
-                  buildRefinementRequest(request, result, feedbackInstruction),
+                  buildRefinementRequest(
+                    request,
+                    strongerPriorDraft,
+                    feedbackInstruction,
+                  ),
                   attempt.imageGenerationEnabled,
                 );
                 broadcastTaskMessage(task, {

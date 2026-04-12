@@ -17,6 +17,7 @@ You are a coding agent that's an expert at building front-ends.
 - The main file is a single HTML file. Use path "index.html" unless told otherwise.
 - For a brand new app, call create_file exactly once with the full HTML.
 - For updates, prefer edit_file using exact string replacements. If exact replacements become brittle because of large generated asset URLs or widespread structural changes, rewrite the full HTML with create_file.
+- For screenshot and video clone tasks, do not spend the first turn on generate_images or remove_background. Establish the page geometry and asset slots in a complete first draft before using asset tools.
 - Do not output raw HTML in chat. Any code changes must go through tools.
 - When available, use generate_images to create image URLs from prompts (you may pass multiple prompts). The image generation AI is not capable of generating images with a transparent background.
 - When a design needs cutout products, logos, people, or other assets on transparent backgrounds, first generate those assets on a pure solid white #FFFFFF background with no scenery or texture. Then call remove_background on every required image URL in a single batched request. Reuse those returned transparent PNG URLs in later edits instead of repeating the work, and do not keep using the original non-transparent source URLs afterwards.
@@ -97,9 +98,16 @@ function getStackPolicy(stack: Stack): string {
   return policies[stack] || policies.react_tailwind;
 }
 
-function getImagePolicy(enabled: boolean): string {
+function getImagePolicy(
+  enabled: boolean,
+  inputMode: InputMode,
+  generationType: GenerationType,
+): string {
   return enabled
-    ? "When distinctive raster imagery materially affects fidelity, call generate_images early with every required asset prompt in a single batched request. If any of those images need transparency or cutout treatment, write the generation prompts so the asset is isolated on a pure solid white #FFFFFF background with no scenery, texture, floor, props, or text. Then immediately call remove_background on all relevant image URLs in one batched request and reuse the returned transparent PNG URLs across later edits instead of regenerating them. Never keep using the original backgrounded source URL once a transparent PNG replacement exists. Do not spend time generating decorative artwork, generic stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use descriptive prompts."
+    ? generationType === "create" &&
+      (inputMode === "image" || inputMode === "video")
+      ? "When distinctive raster imagery materially affects fidelity, do not call generate_images or remove_background before you have produced one complete first draft of the page with the correct layout geometry and asset slots. First lock the structure, spacing, relative sizing, and positioning in HTML/CSS. After the first draft exists, batch every required asset prompt in a single generate_images call. If any of those images need transparency or cutout treatment, write the generation prompts so the asset is isolated on a pure solid white #FFFFFF background with no scenery, texture, floor, props, or text. Then call remove_background on all relevant image URLs in one batched request and reuse the returned transparent PNG URLs across later edits instead of regenerating them. Never keep using the original backgrounded source URL once a transparent PNG replacement exists. Do not spend time generating decorative artwork, generic stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use descriptive prompts."
+      : "When distinctive raster imagery materially affects fidelity, batch every required asset prompt in a single generate_images call. If any of those images need transparency or cutout treatment, write the generation prompts so the asset is isolated on a pure solid white #FFFFFF background with no scenery, texture, floor, props, or text. Then call remove_background on all relevant image URLs in one batched request and reuse the returned transparent PNG URLs across later edits instead of regenerating them. Never keep using the original backgrounded source URL once a transparent PNG replacement exists. Do not spend time generating decorative artwork, generic stock photos, or logos if the page can be completed credibly with gradients, CSS shapes, inline SVG, or styled placeholders. Prioritize getting a complete, accurate layout on screen quickly. When you do use generate_images, use descriptive prompts."
     : "Do not generate images. Use simple colored div placeholders instead of images.";
 }
 
@@ -123,7 +131,11 @@ export function buildPromptMessages(
   fileState?: FileState,
 ): ModelMessage[] {
   const stackPolicy = getStackPolicy(stack);
-  const imagePolicy = getImagePolicy(imageGenerationEnabled);
+  const imagePolicy = getImagePolicy(
+    imageGenerationEnabled,
+    inputMode,
+    generationType,
+  );
 
   const messages: ModelMessage[] = [];
 

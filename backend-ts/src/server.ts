@@ -10,6 +10,7 @@ import { buildScreenshotGroundingInstruction } from "./visual-analysis.js";
 import {
   deriveGenerationStrategy,
   isAcceptableGenerationResult,
+  type GenerationStrategy,
 } from "./policy.js";
 import {
   normalizeGenerationRequestAssets,
@@ -386,12 +387,44 @@ function applyAttemptControls(
   };
 }
 
+function shouldEnableAssetToolsForRequest(
+  request: GenerationRequest,
+  strategy: GenerationStrategy,
+  currentCode: string,
+  phaseRecommendation: "layout" | "assets" | "polish" | null = null,
+) {
+  if (!request.isImageGenerationEnabled) {
+    return false;
+  }
+
+  if (phaseRecommendation === "layout") {
+    return false;
+  }
+
+  const hasDraft =
+    currentCode.trim().length > 0 ||
+    Boolean(request.fileState?.content && request.fileState.content.trim().length > 0);
+  const isVisualCreate =
+    request.generationType === "create" &&
+    (request.inputMode === "image" || request.inputMode === "video");
+
+  if (isVisualCreate && !hasDraft) {
+    return false;
+  }
+
+  if (strategy.kind === "simple-clone" && request.inputMode === "image" && !hasDraft) {
+    return false;
+  }
+
+  return true;
+}
+
 function buildIncompleteOutputPrompt() {
   return [
     "The previous attempt was incomplete and could not be accepted.",
     "Return a complete, runnable page instead of a partial fragment.",
     "Finish the full visible viewport with all required structure, styles, and content.",
-    "If the page needs bespoke raster imagery, generate every required asset in one generate_images call and reuse those URLs in later edits.",
+    "Lock the layout geometry first, then batch any truly required bespoke assets after the page is complete.",
   ].join(" ");
 }
 
@@ -526,12 +559,19 @@ async function handleGeneration(
       const maxRefinementPasses = isFinalAttempt
         ? Number.POSITIVE_INFINITY
         : Math.max(1, attempt.maxRefinementPasses);
-      let attemptRequest = applyAttemptControls(
-        latestDraftCode.trim()
-          ? buildRefinementRequest(enrichedRequest, latestDraftCode, feedbackInstruction)
-          : appendAttemptGuidance(enrichedRequest, feedbackInstruction),
-        attempt.imageGenerationEnabled,
-      );
+        let attemptRequest = applyAttemptControls(
+          latestDraftCode.trim()
+            ? buildRefinementRequest(enrichedRequest, latestDraftCode, feedbackInstruction)
+            : appendAttemptGuidance(enrichedRequest, feedbackInstruction),
+        attempt.imageGenerationEnabled &&
+          shouldEnableAssetToolsForRequest(
+            latestDraftCode.trim()
+              ? buildRefinementRequest(enrichedRequest, latestDraftCode, feedbackInstruction)
+              : appendAttemptGuidance(enrichedRequest, feedbackInstruction),
+            strategy,
+            latestDraftCode,
+          ),
+        );
 
       for (let refinementPass = 0; refinementPass < maxRefinementPasses; refinementPass++) {
         try {
@@ -621,7 +661,17 @@ async function handleGeneration(
                       result,
                       feedbackInstruction,
                     ),
-                    attempt.imageGenerationEnabled,
+                    attempt.imageGenerationEnabled &&
+                      shouldEnableAssetToolsForRequest(
+                        buildRefinementRequest(
+                          enrichedRequest,
+                          result,
+                          feedbackInstruction,
+                        ),
+                        strategy,
+                        result,
+                        "layout",
+                      ),
                   );
                   broadcastTaskMessage(task, {
                     type: "status",
@@ -689,7 +739,17 @@ async function handleGeneration(
                     strongerPriorDraft,
                     feedbackInstruction,
                   ),
-                  attempt.imageGenerationEnabled,
+                  attempt.imageGenerationEnabled &&
+                    shouldEnableAssetToolsForRequest(
+                      buildRefinementRequest(
+                        enrichedRequest,
+                        strongerPriorDraft,
+                        feedbackInstruction,
+                      ),
+                      strategy,
+                      strongerPriorDraft,
+                      evaluation.phaseRecommendation,
+                    ),
                 );
                 broadcastTaskMessage(task, {
                   type: "status",
@@ -736,7 +796,16 @@ async function handleGeneration(
                 latestDraftCode,
                 feedbackInstruction || lastError,
               ),
-              attempt.imageGenerationEnabled,
+              attempt.imageGenerationEnabled &&
+                shouldEnableAssetToolsForRequest(
+                  buildRefinementRequest(
+                    enrichedRequest,
+                    latestDraftCode,
+                    feedbackInstruction || lastError,
+                  ),
+                  strategy,
+                  latestDraftCode,
+                ),
             );
           }
           const logError = lastError ?? errorMsg;

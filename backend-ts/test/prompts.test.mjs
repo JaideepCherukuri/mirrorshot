@@ -52,6 +52,14 @@ test("create prompts include batched background-removal guidance across all crea
       /reuse the returned transparent PNG URLs across later edits/i,
       `expected ${inputMode} create prompt to preserve transparent asset reuse guidance`,
     );
+
+    if (inputMode === "image" || inputMode === "video") {
+      assert.match(
+        text,
+        /do not call generate_images or remove_background before you have produced one complete first draft/i,
+        `expected ${inputMode} create prompt to enforce layout-first asset timing`,
+      );
+    }
   }
 });
 

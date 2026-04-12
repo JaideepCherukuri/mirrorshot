@@ -58,6 +58,7 @@ export interface VisualEvaluationResult {
   viewport: { width: number; height: number };
   summary: string;
   critique: string[];
+  phaseRecommendation: "layout" | "assets" | "polish" | null;
 }
 
 function clampDimension(value: number) {
@@ -319,12 +320,31 @@ export function scorePngBuffers(
 export function buildVisualCorrectionPrompt(result: VisualEvaluationResult) {
   const percent = (result.score * 100).toFixed(1);
   const mismatchPercent = (result.mismatchRatio * 100).toFixed(1);
+  const phaseInstruction =
+    result.phaseRecommendation === "layout"
+      ? [
+          "Correction mode: layout-first.",
+          "Do not spend the next turn on generate_images or remove_background until the page geometry, section sizing, spacing, and anchor positions are materially closer to the screenshot.",
+          "Use CSS, gradients, shapes, and placeholder asset slots to lock the structure first.",
+        ].join(" ")
+      : result.phaseRecommendation === "assets"
+        ? [
+            "Correction mode: asset-enrichment.",
+            "The layout is close enough that the next turn should batch every missing bespoke asset in one generate_images call, run remove_background in one batch when needed, and then reuse those returned URLs.",
+          ].join(" ")
+        : result.phaseRecommendation === "polish"
+          ? [
+              "Correction mode: polish.",
+              "Preserve the working structure and make only targeted refinements to the remaining mismatches.",
+            ].join(" ")
+          : "";
 
   return [
     `The previous candidate only achieved a ${percent}% visual fidelity score against the input screenshot.`,
     `Approximately ${mismatchPercent}% of pixels still differ in the ${result.viewport.width}x${result.viewport.height} viewport.`,
     "Rebuild the page so the first viewport matches the screenshot more precisely.",
     "Focus on exact layout geometry, spacing, typography, colors, borders, shadows, alignment, and image treatment.",
+    phaseInstruction,
     ...(result.critique || []).map((item) => `Priority fix: ${item}`),
     "Do not add or remove sections unless the screenshot clearly shows them.",
   ].join(" ");
@@ -358,7 +378,7 @@ export async function evaluateVisualFidelity(
   );
   const score = scorePngBuffers(sourceBuffer, candidateBuffer);
   const accepted = score.score >= (options?.threshold ?? config.scoreThreshold);
-  const critique =
+  const critiqueResult =
     !accepted && profile === "full"
       ? (await generateVisualCritique({
           sourcePngBuffer: sourceBuffer,
@@ -366,7 +386,13 @@ export async function evaluateVisualFidelity(
           request,
           score: score.score,
         }).catch(() => null)) || []
-      : [];
+      : null;
+  const critique = Array.isArray(critiqueResult)
+    ? critiqueResult
+    : critiqueResult?.fixes || [];
+  const phaseRecommendation = Array.isArray(critiqueResult)
+    ? null
+    : critiqueResult?.phaseRecommendation || null;
 
   return {
     applicable: true,
@@ -377,6 +403,7 @@ export async function evaluateVisualFidelity(
     totalPixels: score.totalPixels,
     viewport,
     critique,
+    phaseRecommendation,
     summary: accepted
       ? `Visual score ${(score.score * 100).toFixed(1)}%, accepted.`
       : `Visual score ${(score.score * 100).toFixed(1)}%, below ${(DEFAULT_VISUAL_SCORE_THRESHOLD * 100).toFixed(0)}% threshold.`,

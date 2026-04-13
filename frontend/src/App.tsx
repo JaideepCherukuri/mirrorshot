@@ -1632,79 +1632,86 @@ function App() {
   return (
     <div className="dark:text-[#f4f6ff] text-[#222222] mirrorfast-bg glass-root flex h-[100svh] min-h-[100svh] w-full min-w-0 flex-col overflow-hidden font-sans lg:h-screen lg:flex-row">
       <LoginDialog open={!isLoggedIn} />
-
-      {/* Icon strip - always visible */}
-      <div className="z-50 shrink-0 lg:flex lg:h-full lg:w-16 lg:flex-col">
-        <IconStrip
-          isHistoryOpen={isHistoryOpen}
-          isEditorOpen={!isHistoryOpen && !isVersionHistoryOpen && !isSettingsOpen}
-          isSettingsOpen={isSettingsOpen}
-          showHistory={isLoggedIn}
-          showEditor={isCodingOrReady}
-          onToggleHistory={() => {
-            setIsHistoryOpen((prev) => !prev);
-            setIsVersionHistoryOpen(false);
-            setIsSettingsOpen(false);
-            setMobilePane("chat");
-          }}
-          onToggleEditor={() => {
-            setIsHistoryOpen(false);
-            setIsVersionHistoryOpen(false);
-            setIsSettingsOpen(false);
-            setMobilePane("preview");
-          }}
-          onLogoClick={() => {
-            setIsHistoryOpen(false);
-            setIsVersionHistoryOpen(false);
-            setIsSettingsOpen(false);
-            setMobilePane("preview");
-          }}
-          onNewProject={() => {
-            reset();
-            setIsHistoryOpen(false);
-            setIsVersionHistoryOpen(false);
-            setIsSettingsOpen(false);
-            setMobilePane("preview");
-          }}
-          onOpenSettings={() => {
-            setIsSettingsOpen(true);
-            setIsHistoryOpen(false);
-            setIsVersionHistoryOpen(false);
-          }}
-        />
-      </div>
-
-      {isCodingOrReady && !isSettingsOpen && !isHistoryOpen && !isVersionHistoryOpen && (
-        <div className="border-b border-white/10 dark:border-white/5 bg-white/60 dark:bg-[#131b2b]/80 backdrop-blur-lg px-4 py-2 lg:hidden">
-          <div className="grid grid-cols-2 rounded-xl bg-gray-100/80 p-1 dark:bg-[#1b2435]/80">
-            <button
-              onClick={() => setMobilePane("chat")}
-              className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                mobilePane === "chat"
-                  ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
-                  : "text-gray-500 dark:text-gray-400"
-              }`}
-            >
-              Chat
-            </button>
-            <button
-              onClick={() => {
-                setIsHistoryOpen(false);
-                setMobilePane("preview");
-              }}
-              className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                mobilePane === "preview"
-                  ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
-                  : "text-gray-500 dark:text-gray-400"
-              }`}
-            >
-              Preview
-            </button>
-          </div>
+      <div
+        aria-hidden={!isLoggedIn}
+        className={
+          isLoggedIn
+            ? "contents"
+            : "contents pointer-events-none select-none opacity-35 blur-[2px]"
+        }
+      >
+        {/* Icon strip - always visible */}
+        <div className="z-50 shrink-0 lg:flex lg:h-full lg:w-16 lg:flex-col">
+          <IconStrip
+            isHistoryOpen={isHistoryOpen}
+            isEditorOpen={!isHistoryOpen && !isVersionHistoryOpen && !isSettingsOpen}
+            isSettingsOpen={isSettingsOpen}
+            showHistory={isLoggedIn}
+            showEditor={isCodingOrReady}
+            onToggleHistory={() => {
+              setIsHistoryOpen((prev) => !prev);
+              setIsVersionHistoryOpen(false);
+              setIsSettingsOpen(false);
+              setMobilePane("chat");
+            }}
+            onToggleEditor={() => {
+              setIsHistoryOpen(false);
+              setIsVersionHistoryOpen(false);
+              setIsSettingsOpen(false);
+              setMobilePane("preview");
+            }}
+            onLogoClick={() => {
+              setIsHistoryOpen(false);
+              setIsVersionHistoryOpen(false);
+              setIsSettingsOpen(false);
+              setMobilePane("preview");
+            }}
+            onNewProject={() => {
+              reset();
+              setIsHistoryOpen(false);
+              setIsVersionHistoryOpen(false);
+              setIsSettingsOpen(false);
+              setMobilePane("preview");
+            }}
+            onOpenSettings={() => {
+              setIsSettingsOpen(true);
+              setIsHistoryOpen(false);
+              setIsVersionHistoryOpen(false);
+            }}
+          />
         </div>
-      )}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+        {isCodingOrReady && !isSettingsOpen && !isHistoryOpen && !isVersionHistoryOpen && (
+          <div className="border-b border-white/10 dark:border-white/5 bg-white/60 dark:bg-[#131b2b]/80 backdrop-blur-lg px-4 py-2 lg:hidden">
+            <div className="grid grid-cols-2 rounded-xl bg-gray-100/80 p-1 dark:bg-[#1b2435]/80">
+              <button
+                onClick={() => setMobilePane("chat")}
+                className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  mobilePane === "chat"
+                    ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
+                    : "text-gray-500 dark:text-gray-400"
+                }`}
+              >
+                Chat
+              </button>
+              <button
+                onClick={() => {
+                  setIsHistoryOpen(false);
+                  setMobilePane("preview");
+                }}
+                className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  mobilePane === "preview"
+                    ? "bg-white text-[#222222] shadow-sm dark:bg-[#222d41] dark:text-[#e8ecff]"
+                    : "text-gray-500 dark:text-gray-400"
+                }`}
+              >
+                Preview
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
         {/* Content panel - shows sidebar, history, or editor */}
         {showContentPanel && !isSettingsOpen && (
           <aside
@@ -1821,6 +1828,7 @@ function App() {
             </>
           )}
         </main>
+      </div>
       </div>
     </div>
   );
